@@ -114,11 +114,12 @@ def taxonomy():
 
 @app.get("/api/items")
 def list_items(q: str = "", media_type: str = "", l1: str = "", l2: str = "", l3: str = "",
-                keywords: str = "", limit: int = 100):
+                keywords: str = "", creation_mode: str = "", limit: int = 100):
     # keywords 参数拼进 q 一起全文搜
     qq = " ".join(x for x in [q, keywords] if x)
     return {"count": 0, "items": []} if False else {
-        "items": db.list_items({"q": qq, "media_type": media_type, "l1": l1, "l2": l2, "l3": l3}, limit=limit)}
+        "items": db.list_items({"q": qq, "media_type": media_type, "l1": l1, "l2": l2, "l3": l3,
+                                "creation_mode": creation_mode}, limit=limit)}
 
 @app.get("/api/items/{item_id}")
 def get_one(item_id: str):
@@ -126,6 +127,30 @@ def get_one(item_id: str):
     if not item:
         return JSONResponse({"ok": False, "error": "没找到这个编号"}, status_code=404)
     return item
+
+
+@app.post("/api/items/{item_id}/plan")
+async def set_plan(item_id: str, request: Request):
+    """给已入库的素材补 / 改创作方案：AI 复刻（选视频模型）或视频剪辑创作（选剪辑工具+工作流）。"""
+    item = db.get_item(item_id)
+    if not item:
+        return JSONResponse({"ok": False, "error": "没找到这个编号"}, status_code=404)
+    body = await request.json()
+    for k in ("creation_mode", "ai_model", "edit_tool", "edit_workflow"):
+        if k in (body or {}):
+            item[k] = str(body[k] or "").strip()
+    if item.get("creation_mode") not in ("ai_recreate", "video_edit", ""):
+        return JSONResponse({"ok": False, "error": "creation_mode 只能是 ai_recreate（AI复刻）或 video_edit（视频剪辑创作）"}, status_code=400)
+    # meta.json 跟文件夹走，一起改，数据库丢了能重建
+    from .config import DATA_DIR
+    meta_path = DATA_DIR / (item.get("rel_path") or "") / "meta.json"
+    if meta_path.exists():
+        with open(meta_path, encoding="utf-8") as f:
+            old = json.load(f)
+        old.update({k: item[k] for k in ("creation_mode", "ai_model", "edit_tool", "edit_workflow")})
+        with open(meta_path, "w", encoding="utf-8") as f:
+            json.dump(old, f, ensure_ascii=False, indent=2)
+    return {"ok": True, **db.upsert_item(item)}
 
 @app.post("/api/items")
 async def create_item(request: Request, file: UploadFile | None = File(default=None),
@@ -136,7 +161,9 @@ async def create_item(request: Request, file: UploadFile | None = File(default=N
                       editing_technique: str = Form(default=""), voice_tone: str = Form(default=""),
                       subtitle_style: str = Form(default=""), sticker_style: str = Form(default=""),
                       source_url: str = Form(default=""), author: str = Form(default=""),
-                      platform: str = Form(default="")):
+                      platform: str = Form(default=""), creation_mode: str = Form(default=""),
+                      ai_model: str = Form(default=""), edit_tool: str = Form(default=""),
+                      edit_workflow: str = Form(default="")):
     # 也支持纯 JSON：{url, prompt, title, ...} 或 {filename, content_base64}
     ctype = request.headers.get("content-type", "")
     meta: dict = {}
@@ -144,7 +171,8 @@ async def create_item(request: Request, file: UploadFile | None = File(default=N
         body = await request.json()
         meta = {k: body.get(k, "") for k in
                 ("title", "prompt", "l1", "l2", "l3", "keywords", "tags", "editing_technique",
-                 "voice_tone", "subtitle_style", "sticker_style", "source_url", "author", "platform")}
+                 "voice_tone", "subtitle_style", "sticker_style", "source_url", "author", "platform",
+                 "creation_mode", "ai_model", "edit_tool", "edit_workflow")}
         if body.get("url"):
             item = ingest_url(body["url"], meta=meta)
             return {"ok": True, **item}
@@ -163,7 +191,9 @@ async def create_item(request: Request, file: UploadFile | None = File(default=N
     meta = {"title": title, "prompt": prompt, "l1": l1, "l2": l2, "l3": l3,
             "keywords": keywords, "tags": tags, "editing_technique": editing_technique,
             "voice_tone": voice_tone, "subtitle_style": subtitle_style, "sticker_style": sticker_style,
-            "source_url": source_url or url, "author": author, "platform": platform}
+            "source_url": source_url or url, "author": author, "platform": platform,
+            "creation_mode": creation_mode, "ai_model": ai_model, "edit_tool": edit_tool,
+            "edit_workflow": edit_workflow}
     if url:
         return {"ok": True, **ingest_url(url, meta=meta)}
     if file is not None:

@@ -63,7 +63,31 @@ async function doRebind(){
   document.getElementById('rebindMsg2').textContent = d.ok ? '换绑成功，旧码已作废，请用新码登录' : ('失败：'+(d.error||r.status));
   if(d.ok) setTimeout(()=>location.reload(), 800);
 }
-function fileUrl(p){ return p ? '/files/' + p.replace(/^library\//,'') : ''; }
+function togglePlan(v){
+  document.getElementById('planAi').style.display = v==='ai_recreate' ? '' : 'none';
+  document.getElementById('planEdit').style.display = v==='video_edit' ? '' : 'none';
+}
+function planText(it){
+  if(it.creation_mode==='ai_recreate') return '创作方案：AI 复刻，视频模型：'+(it.ai_model||'未选');
+  if(it.creation_mode==='video_edit') return '创作方案：视频剪辑创作，剪辑工具：'+(it.edit_tool||'未选')+(it.edit_workflow?('，工作流：'+it.edit_workflow):'');
+  return '创作方案：未定';
+}
+async function savePlan(id){
+  const mode=document.getElementById('planMode2').value;
+  const body={creation_mode:mode,
+    ai_model:document.getElementById('planAi2').value,
+    edit_tool:document.getElementById('planEdit2').value,
+    edit_workflow:document.getElementById('planWf2').value};
+  const r=await fetch('/api/items/'+id+'/plan',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const d=await r.json();
+  document.getElementById('planMsg').textContent = d.ok ? '已保存创作方案' : ('失败：'+(d.error||r.status));
+  if(d.ok){ const it=items.find(x=>x.id===id); if(it) Object.assign(it, body); load(); }
+}
+function copyPrompt(id){
+  const it=items.find(x=>x.id===id); if(!it) return;
+  const text=(it.prompt||'（无提示词）')+'\n'+planText(it);
+  navigator.clipboard.writeText(text).then(()=>alert('已复制提示词 + 创作方案'));
+}
 async function loadTaxonomy(){
   const t = await (await fetch('/api/taxonomy')).json();
   const fill = (id, arr) => { const s = document.getElementById(id); arr.forEach(v=>{ const o=document.createElement('option'); o.value=v.value||v; o.textContent=v.label||v; s.appendChild(o); }); };
@@ -83,6 +107,7 @@ async function load(){
     return `<div class="card" onclick="show('${it.id}')">${imgs}<div class="body"><h3>${it.title||''}</h3>
       <p>${(it.prompt||'').slice(0,60)}</p>
       <span class="tag">${it.l1||''}</span><span class="tag">${it.l2||''}</span><span class="tag">${it.l3||''}</span>
+      ${it.creation_mode==='ai_recreate'?`<span class="tag">AI复刻·${it.ai_model||'未选模型'}</span>`:it.creation_mode==='video_edit'?`<span class="tag">剪辑·${it.edit_tool||'未选工具'}</span>`:''}
       ${(it.keywords||[]).map(k=>`<span class="tag">${k}</span>`).join('')}</div></div>`;
   }).join('') || '<p style="padding:20px">库里暂无素材，先在下面新增一条，或跑 seed 脚本。</p>';
 }
@@ -95,7 +120,17 @@ function show(id){
     <p>${it.l1} / ${it.l2} / ${it.l3} · ${it.media_type==='video'?'视频（只存3帧）':'图片'} ${it.duration?('· '+it.duration+' 秒'):''}</p>
     ${imgs}
     <h3>提示词 <small>（来源：${it.prompt_source||''}）</small></h3><pre>${it.prompt||'（无提示词）'}</pre>
-    <button class="primary" onclick="navigator.clipboard.writeText(document.querySelector('#detail pre').textContent);alert('已复制提示词')">📋 复制提示词</button>
+    <h3>🎬 创作方案</h3>
+    <p><select id="planMode2" onchange="document.getElementById('planAiRow').style.display=this.value==='ai_recreate'?'':'none';document.getElementById('planEditRow').style.display=this.value==='video_edit'?'':'none'">
+      <option value="" ${!it.creation_mode?'selected':''}>不选（以后再定）</option>
+      <option value="ai_recreate" ${it.creation_mode==='ai_recreate'?'selected':''}>AI 复刻</option>
+      <option value="video_edit" ${it.creation_mode==='video_edit'?'selected':''}>视频剪辑创作</option>
+    </select></p>
+    <p id="planAiRow" style="display:${it.creation_mode==='ai_recreate'?'':'none'}">视频模型：<input id="planAi2" list="aiModels" value="${it.ai_model||''}" placeholder="如 Muse / SD / Wan2.2 / 可灵 / 即梦"></p>
+    <p id="planEditRow" style="display:${it.creation_mode==='video_edit'?'':'none'}">剪辑工具：<input id="planEdit2" list="editTools" value="${it.edit_tool||''}" placeholder="如 剪映 / PR / 喵兴影业 / Hypit"> 工作流：<input id="planWf2" value="${it.edit_workflow||''}" placeholder="如 AI 配音+自动字幕+贴纸"></p>
+    <p><button onclick="savePlan('${it.id}')">保存创作方案</button> <span id="planMsg"></span></p>
+    <p>${planText(it)}</p>
+    <button class="primary" onclick="copyPrompt('${it.id}')">📋 复制提示词 + 创作方案</button>
     ${it.source_url?`<button onclick="window.open('${it.source_url}','_blank')">🔗 打开来源链接</button>`:''}
     <p>剪辑手法：${it.editing_technique||'—'} ｜ 配音：${it.voice_tone||'—'} ｜ 字幕：${it.subtitle_style||'—'} ｜ 贴纸：${it.sticker_style||'—'}</p>
     <p>关键词：${(it.keywords||[]).join('，')} ｜ 本地路径：${it.rel_path||''}</p>

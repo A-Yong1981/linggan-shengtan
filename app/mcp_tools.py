@@ -7,13 +7,15 @@ from .config import load_taxonomy
 from .ingest import ingest_file, ingest_url
 
 TOOLS = [
-    {"name": "ingest_inspiration", "description": "把一个图片/视频链接或本地文件拆解归纳入库。视频只存前中尾 3 帧，不存原视频。参数：url 或 file_path 二选一；title、prompt（原文优先）、l1、l2、l3、keywords、tags、editing_technique、voice_tone、subtitle_style、sticker_style、source_url、author、platform。",
+    {"name": "ingest_inspiration", "description": "把一个图片/视频链接或本地文件拆解归纳入库。视频只存前中尾 3 帧，不存原视频。参数：url 或 file_path 二选一；title、prompt（原文优先）、l1、l2、l3、keywords、tags、editing_technique、voice_tone、subtitle_style、sticker_style、source_url、author、platform；创作方案 creation_mode 是 ai_recreate（AI复刻，要给 ai_model，如 Muse/SD/Wan2.2）或 video_edit（视频剪辑创作，要给 edit_tool，如剪映/PR/喵兴影业/Hypit，edit_workflow 写剪辑工作流）。",
      "inputSchema": {"type": "object", "properties": {
         "url": {"type": "string"}, "file_path": {"type": "string"}, "title": {"type": "string"},
         "prompt": {"type": "string"}, "l1": {"type": "string"}, "l2": {"type": "string"}, "l3": {"type": "string"},
         "keywords": {"type": "string"}, "tags": {"type": "string"},
         "editing_technique": {"type": "string"}, "voice_tone": {"type": "string"},
         "subtitle_style": {"type": "string"}, "sticker_style": {"type": "string"},
+        "creation_mode": {"type": "string"}, "ai_model": {"type": "string"},
+        "edit_tool": {"type": "string"}, "edit_workflow": {"type": "string"},
         "source_url": {"type": "string"}, "author": {"type": "string"}, "platform": {"type": "string"}}}},
     {"name": "search_inspiration", "description": "按关键词/标题/提示词/标签/作者/分类搜索素材。参数：q、media_type、l1、l2、l3、limit。",
      "inputSchema": {"type": "object", "properties": {
@@ -39,6 +41,8 @@ def _brief(item: dict) -> dict:
             "keywords": item.get("keywords"), "prompt": (item.get("prompt") or "")[:200],
             "editing_technique": item.get("editing_technique"), "voice_tone": item.get("voice_tone"),
             "subtitle_style": item.get("subtitle_style"), "sticker_style": item.get("sticker_style"),
+            "creation_mode": item.get("creation_mode"), "ai_model": item.get("ai_model"),
+            "edit_tool": item.get("edit_tool"), "edit_workflow": item.get("edit_workflow"),
             "rel_path": item.get("rel_path"), "preview_path": item.get("preview_path")}
 
 def call_tool(name: str, args: dict) -> dict:
@@ -46,7 +50,8 @@ def call_tool(name: str, args: dict) -> dict:
     if name == "ingest_inspiration":
         meta = {k: args.get(k, "") for k in
                 ("title", "prompt", "l1", "l2", "l3", "keywords", "tags", "editing_technique",
-                 "voice_tone", "subtitle_style", "sticker_style", "source_url", "author", "platform")}
+                 "voice_tone", "subtitle_style", "sticker_style", "source_url", "author", "platform",
+                 "creation_mode", "ai_model", "edit_tool", "edit_workflow")}
         if args.get("url"):
             item = ingest_url(args["url"], meta=meta)
         elif args.get("file_path"):

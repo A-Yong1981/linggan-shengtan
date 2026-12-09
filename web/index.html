@@ -41,6 +41,15 @@
   <select name="l2"><option>通用</option><option>水果店</option><option>餐饮</option><option>服装</option><option>美妆</option><option>数码店</option><option>家居</option><option>旅游</option><option>教育</option></select>
   <select name="l3"><option>写实</option><option>娃娃屋</option><option>赛博朋克</option><option>复古胶片</option><option>国风</option><option>动漫</option><option>极简</option><option>剧情短剧</option><option>绿幕口播</option><option>擂台动作</option><option>舞蹈</option></select>
   <input name="keywords" placeholder="关键词，逗号隔开">
+  <br><b>🎬 创作方案：</b>
+  <select name="creation_mode" id="planMode" onchange="togglePlan(this.value)">
+    <option value="">不选（以后再定）</option>
+    <option value="ai_recreate">AI 复刻</option>
+    <option value="video_edit">视频剪辑创作</option>
+  </select>
+  <span id="planAi">视频模型：<input name="ai_model" list="aiModels" placeholder="如 Muse / SD / Wan2.2 / 可灵 / 即梦"><datalist id="aiModels"><option value="Muse"><option value="SD"><option value="Wan2.2"><option value="可灵"><option value="即梦"><option value="Sora"><option value="Runway"><option value="Pika"></datalist></span>
+  <span id="planEdit" style="display:none">剪辑工具：<input name="edit_tool" list="editTools" placeholder="如 剪映 / PR / 喵兴影业 / Hypit"><datalist id="editTools"><option value="剪映"><option value="PR"><option value="喵兴影业"><option value="Hypit"></datalist>
+  剪辑工作流：<input name="edit_workflow" placeholder="如 AI 配音+自动字幕+贴纸"></span>
   <input name="editing_technique" placeholder="剪辑手法">
   <input name="voice_tone" placeholder="配音音色">
   <input name="subtitle_style" placeholder="字幕风格">

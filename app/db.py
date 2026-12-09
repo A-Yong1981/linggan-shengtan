@@ -9,6 +9,7 @@ FIELDS = [
     "id", "title", "media_type", "l1", "l2", "l3", "prompt", "prompt_source",
     "source_url", "author", "platform", "keywords", "tags",
     "editing_technique", "voice_tone", "subtitle_style", "sticker_style",
+    "creation_mode", "ai_model", "edit_tool", "edit_workflow",
     "duration", "width", "height", "rel_path", "preview_path",
     "frame_start", "frame_middle", "frame_end", "original_path", "created_at",
 ]
@@ -26,10 +27,17 @@ def init_db() -> None:
             id TEXT PRIMARY KEY, title TEXT, media_type TEXT, l1 TEXT, l2 TEXT, l3 TEXT,
             prompt TEXT, prompt_source TEXT, source_url TEXT, author TEXT, platform TEXT,
             keywords TEXT, tags TEXT, editing_technique TEXT, voice_tone TEXT,
-            subtitle_style TEXT, sticker_style TEXT, duration REAL, width INTEGER,
+            subtitle_style TEXT, sticker_style TEXT,
+            creation_mode TEXT, ai_model TEXT, edit_tool TEXT, edit_workflow TEXT,
+            duration REAL, width INTEGER,
             height INTEGER, rel_path TEXT, preview_path TEXT, frame_start TEXT,
             frame_middle TEXT, frame_end TEXT, original_path TEXT, created_at TEXT
         )""")
+        # 老库升级：已有的 linggan.db 没有创作方案这 4 列就补上，不删数据
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(items)").fetchall()]
+        for col in ("creation_mode", "ai_model", "edit_tool", "edit_workflow"):
+            if col not in cols:
+                conn.execute(f"ALTER TABLE items ADD COLUMN {col} TEXT")
         # FTS5 全文表：标题、提示词、关键词、标签、作者、分类
         conn.execute("""CREATE VIRTUAL TABLE IF NOT EXISTS items_fts USING fts5(
             id UNINDEXED, title, prompt, keywords, tags, author, l1, l2, l3,
@@ -103,7 +111,7 @@ def list_items(filters: dict | None = None, limit: int = 100) -> list[dict]:
     try:
         sql = "SELECT * FROM items WHERE 1=1"
         args: list = []
-        for key in ("media_type", "l1", "l2", "l3"):
+        for key in ("media_type", "l1", "l2", "l3", "creation_mode", "ai_model", "edit_tool"):
             if filters.get(key):
                 sql += f" AND {key}=?"
                 args.append(filters[key])

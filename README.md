@@ -78,8 +78,16 @@ REST 接口：`GET /health`、`GET /api/taxonomy`、`GET /api/items`（筛 q、L
 - AI 检索：`POST /api/ai-search {"query": "给一家水果店拍的视频适合哪种剪辑手法…"}`。有 key 时先让 LLM 把需求解析成结构化筛选再搜；没 key 时用关键词抽取（按 L2/L3 词表匹配）同样能出推荐，返回 top 5 素材（带理由）+ 归纳建议（剪辑手法、配音音色、字幕风格、贴纸风格）。
 - **密钥绝不写进代码、绝不进 git**，只放环境变量或 `docker-compose.yml` 的 environment 里（示例留空）。
 
-## Docker 登录 OTP（只在 Docker 部署时要，本地 EXE 不用）
+## 创作方案（每条素材怎么用它来做）
 
+点开一条素材，提示词下面就是“创作方案”，二选一：
+
+- **AI 复刻**：选视频模型，如 Muse、SD、Wan2.2、可灵、即梦、Sora、Runway、Pika，也可以自己填别的模型名。
+- **视频剪辑创作**：选剪辑工具，如剪映、PR、喵兴影业、Hypit，再写一行剪辑工作流（比如“AI 配音 + 自动字幕 + 贴纸”）。
+
+“复制提示词 + 创作方案”会把提示词和这行方案一起复制走；新增素材时也能直接填好。智能体投递（MCP / REST）也支持这四个字段：`creation_mode`（ai_recreate 或 video_edit）、`ai_model`、`edit_tool`、`edit_workflow`。老素材没有方案也能用，库升级时自动补列、不删数据。
+
+## Docker 登录 OTP（只在 Docker 部署时要，本地 EXE 不用）
 - Docker Compose 里已设 `LINGGAN_AUTH_MODE: otp`。第一次打开网页，会让你扫码绑定：用手机验证器 App（Google / 微软验证器都行）扫二维码，输 6 位数确认，绑定成功后以后登录都要输 OTP。
 - 换绑：网页最下面的“设置：换绑 OTP”里点“开始换绑”，扫新码、输新码确认，通过后旧码立即作废。换绑失败旧码还能用，不会把自己锁外面。
 - 丢了手机 / 密钥怎么办：先备份 `data/`，然后删掉 `data/auth.json`，重启服务，就能重新扫码绑定。**删之前一定先备份 data，不然素材还在、只是要重绑。**
