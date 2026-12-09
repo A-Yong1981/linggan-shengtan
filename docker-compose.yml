@@ -1,0 +1,21 @@
+services:
+  app:
+    build: .
+    image: linggan-shengtan:latest
+    container_name: linggan-shengtan
+    ports:
+      - "8080:8080"
+    volumes:
+      # 数据放本机 ./data，想换目录就改冒号左边，例如 D:/灵感圣坛:/data
+      - ./data:/data
+    environment:
+      LINGGAN_DATA_DIR: /data
+      # Docker 部署默认开 OTP 登录：第一次打开扫码绑定，设置里可换绑；本地 EXE 不用 OTP
+      LINGGAN_AUTH_MODE: otp
+      LINGGAN_SESSION_DAYS: "7"
+      # AI 反推 / AI 检索用的 key，不配也能用（走关键词兜底），不要把真 key 提交进 git
+      GEMINI_API_KEY: ""
+      GEMINI_MODEL: gemini-2.5-flash
+      OLLAMA_URL: http://host.docker.internal:11434
+      OLLAMA_MODEL: qwen2.5vl:3b
+    restart: unless-stopped

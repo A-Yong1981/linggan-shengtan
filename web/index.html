@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>灵感圣坛</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<div id="authBox" style="display:none;max-width:480px;margin:40px auto;padding:20px;border:1px solid #ddd;border-radius:12px;background:#fff">
+  <h2 id="authTitle">🔐 登录</h2>
+  <div id="authBody"></div>
+</div>
+<div id="mainBox">
+<header>
+  <h1>🏮 灵感圣坛 <small>本机灵感采集 · 图片 / 视频</small></h1>
+  <div class="tabs">
+    <button id="tabImage" class="on" onclick="setMedia('image')">🖼️ 图片</button>
+    <button id="tabVideo" onclick="setMedia('video')">🎬 视频</button>
+    <button id="tabAll" onclick="setMedia('')">全部</button>
+  </div>
+  <div class="search">
+    <input id="q" placeholder="搜标题、提示词、关键词、标签、作者…" onkeydown="if(event.key==='Enter')load()">
+    <button onclick="load()">搜索</button>
+  </div>
+</header>
+<div class="ai">
+  <input id="aiQuery" placeholder="AI 检索：比如“给一家水果店拍的视频适合哪种剪辑手法，配音音色，字幕与贴纸风格”">
+  <button onclick="aiSearch()">✨ 问 AI 推荐</button>
+</div>
+<div id="aiResult"></div>
+<div class="filters">
+  <select id="fL1" onchange="load()"><option value="">一层：全部创作类型</option></select>
+  <select id="fL2" onchange="load()"><option value="">二层：全部行业场景</option></select>
+  <select id="fL3" onchange="load()"><option value="">三层：全部艺术风格</option></select>
+  <span id="count"></span>
+</div>
+<div id="grid"></div>
+<div id="detail"><div class="box" id="detailBox"></div></div>
+<form id="addForm" onsubmit="return addItem(event)">
+  <b>➕ 新增素材：</b>
+  <input name="url" placeholder="贴链接（图片/视频网址）" style="width:280px">
+  <input type="file" name="file">
+  <input name="title" placeholder="标题">
+  <select name="l1"><option>AI创作</option><option>视频剪辑</option></select>
+  <select name="l2"><option>通用</option><option>水果店</option><option>餐饮</option><option>服装</option><option>美妆</option><option>数码店</option><option>家居</option><option>旅游</option><option>教育</option></select>
+  <select name="l3"><option>写实</option><option>娃娃屋</option><option>赛博朋克</option><option>复古胶片</option><option>国风</option><option>动漫</option><option>极简</option><option>剧情短剧</option><option>绿幕口播</option><option>擂台动作</option><option>舞蹈</option></select>
+  <input name="keywords" placeholder="关键词，逗号隔开">
+  <input name="editing_technique" placeholder="剪辑手法">
+  <input name="voice_tone" placeholder="配音音色">
+  <input name="subtitle_style" placeholder="字幕风格">
+  <input name="sticker_style" placeholder="贴纸风格">
+  <textarea name="prompt" placeholder="提示词原文（有就贴，没有留空自动反推）" rows="2" style="width:320px"></textarea>
+  <button>入库</button> <span id="addMsg"></span>
+</form>
+<details style="max-width:900px;margin:20px auto"><summary>⚙️ 设置：换绑 OTP（只在 Docker OTP 模式下显示）</summary>
+  <p>换绑流程：先点“开始换绑”验证旧 OTP，通过后扫新码、输新码确认，旧码立即作废。</p>
+  <button id="rebindBtn" onclick="startRebind()">开始换绑 OTP</button> <span id="rebindMsg"></span>
+  <div id="rebindBody"></div>
+</details>
+</div>
+<script src="app.js"></script>
+</body></html>
