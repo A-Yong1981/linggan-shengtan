@@ -1,0 +1,17 @@
+{
+  "id": "canva",
+  "name": "Canva 可画",
+  "media": "image",
+  "agent_preamble": "你是一个可以操控 Canva 可画的设计智能体。请按以下步骤完成设计。",
+  "ops": {
+    "project": "按平台尺寸新建设计（或使用自定义尺寸）",
+    "import": "上传客户素材",
+    "cutout": "使用背景移除功能",
+    "layout": "选择与参考图相近的模板或手动排版",
+    "text": "添加标题/卖点文字，统一品牌字体与颜色",
+    "stickers": "添加元素/贴纸",
+    "color": "调整图片滤镜与色调",
+    "export": "下载 PNG/JPG",
+    "composite": "背景移除抠出实拍主体，叠加到 AI 生成背景上，调整滤镜统一色调"
+  }
+}

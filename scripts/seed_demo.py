@@ -40,7 +40,7 @@ def main():
                         "-vf", f"hue=h=20,drawbox=x=0:y=0:w=1280:h=720:color={color}@0.3:t=fill",
                         "-c:v", "libx264", "-pix_fmt", "yuv420p", str(tmp_path)],
                        capture_output=True, check=True)
-        item = ingest_file(tmp_path, filename=f"fruit-{i+1}.mp4", meta=meta)
+        item = ingest_file(tmp_path, filename=f"fruit-{i+1}.mp4", meta={**meta, "source_kind": "real_shot"}, is_temp=True)
         print(f"已种：{item['id']} {item['title']} -> {item['rel_path']}")
     print("种子完成：3 条水果店视频素材")
 

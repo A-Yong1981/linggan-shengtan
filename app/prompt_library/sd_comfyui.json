@@ -1,0 +1,36 @@
+{
+  "id": "sd_comfyui",
+  "name": "Stable Diffusion / SDXL（ComfyUI）",
+  "media": "image",
+  "lang": "en",
+  "max_chars": 600,
+  "structure": [
+    "质量词",
+    "主体",
+    "细节",
+    "场景",
+    "光影",
+    "风格",
+    "镜头"
+  ],
+  "template": "masterpiece, best quality, {subject}, {scene}, {lighting}, {style}, {camera}",
+  "camera_vocab": [
+    "close-up",
+    "full body",
+    "from above",
+    "depth of field",
+    "product photography"
+  ],
+  "negative": {
+    "supported": true,
+    "default": "lowres, bad anatomy, bad hands, text, watermark, blurry, jpeg artifacts, worst quality"
+  },
+  "params": {
+    "syntax": "(关键词:1.2) 加权；CFG/步数/采样器在节点设置；参考图用 IPAdapter / ControlNet"
+  },
+  "tips": [
+    "英文标签式，逗号分隔",
+    "重要元素用 (word:1.2) 加权",
+    "客户产品图用 IPAdapter/ControlNet 保持一致"
+  ]
+}

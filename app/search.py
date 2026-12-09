@@ -1,0 +1,40 @@
+"""大白话检索：本地 AI 解读需求 → 结构化筛选 + 关键词 → 全文检索 ∪ 向量召回 → AI 语义重排。"""
+from __future__ import annotations
+
+from . import db
+from .ai import ai_recommend_search, parse_query
+from .config import load_taxonomy
+
+
+def recommend(query: str, status: str = "done", limit: int = 15) -> dict:
+    taxonomy = load_taxonomy()
+    parsed = parse_query(query, taxonomy)
+    filters: dict = {"status": status}
+    for k in ("l1", "l2", "l3", "media_type"):
+        if parsed.get(k):
+            filters[k] = parsed[k]
+    q = " ".join(parsed.get("keywords") or []) or query
+    items = db.list_items({**filters, "q": q}, limit=limit)
+    seen = {x["id"] for x in items}
+
+    def add(rows):
+        for x in rows:
+            if x["id"] not in seen and len(items) < limit:
+                items.append(x)
+                seen.add(x["id"])
+    # 向量召回：语义相近但字面不重合的素材
+    try:
+        from .vector_memory import search as vsearch
+        hits = vsearch(query, kind="item", k=limit)
+        add([it for it in db.get_items([h["item_id"] for h in hits if h["similarity"] > 0.05])
+             if status != "done" or (it.get("analysis_status") or "") not in db.PENDING_STATUSES])
+    except Exception:
+        pass
+    if len(items) < 5 and len(filters) > 1:
+        add(db.list_items(filters, limit=limit))
+    if len(items) < 5:
+        add(db.list_items({"q": q, "status": status}, limit=limit))
+    if not items:
+        add(db.list_items({"status": status}, limit=limit))
+    recs, suggestion, mode = ai_recommend_search(query, items, parsed)
+    return {"parsed": parsed, "recommendations": recs, "suggestion": suggestion, "mode": mode}

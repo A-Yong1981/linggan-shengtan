@@ -1,0 +1,43 @@
+{
+  "id": "jimeng_image",
+  "name": "即梦 AI（图片）",
+  "media": "image",
+  "lang": "zh",
+  "max_chars": 400,
+  "structure": [
+    "主体",
+    "细节",
+    "场景",
+    "构图",
+    "光影",
+    "风格",
+    "画质"
+  ],
+  "template": "{subject}，{scene}，{camera}，{lighting}，{style}，{mood}，细节丰富，高清。",
+  "camera_vocab": [
+    "特写",
+    "中景",
+    "俯拍",
+    "平视",
+    "居中构图",
+    "三分法构图",
+    "留白构图"
+  ],
+  "negative": {
+    "supported": false
+  },
+  "params": {
+    "aspect_ratios": [
+      "1:1",
+      "3:4",
+      "9:16",
+      "16:9"
+    ],
+    "syntax": "比例在界面选择；参考图用“图片参考”上传"
+  },
+  "tips": [
+    "中文自然语言",
+    "海报/电商图可直接写需要出现的中文文字（用引号）",
+    "有客户产品图时用参考图模式保持主体一致"
+  ]
+}

@@ -1,0 +1,42 @@
+{
+  "id": "flux",
+  "name": "Flux",
+  "media": "image",
+  "lang": "en",
+  "max_chars": 800,
+  "structure": [
+    "subject",
+    "details",
+    "setting",
+    "composition",
+    "lighting",
+    "style",
+    "text in image"
+  ],
+  "template": "{subject}. {scene}. {camera}. {lighting}. {style}, {mood}.",
+  "camera_vocab": [
+    "product shot",
+    "close-up",
+    "overhead shot",
+    "35mm photo",
+    "studio lighting",
+    "bokeh background"
+  ],
+  "negative": {
+    "supported": false
+  },
+  "params": {
+    "aspect_ratios": [
+      "1:1",
+      "3:4",
+      "9:16",
+      "16:9"
+    ],
+    "syntax": "在工具/节点里设置分辨率；提示词不写参数"
+  },
+  "tips": [
+    "英文完整句子效果更好",
+    "需要文字时用引号写出",
+    "不支持负向提示词，直接描述想要的"
+  ]
+}

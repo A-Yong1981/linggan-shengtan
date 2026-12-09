@@ -1,0 +1,21 @@
+{
+  "id": "hypit",
+  "name": "Hypit",
+  "media": "video",
+  "agent_preamble": "你是一个可以操控 Hypit 的 AI 剪辑智能体。请按以下工作流完成剪辑；Hypit 中没有对应功能的步骤请用最接近的功能替代并说明。",
+  "ops": {
+    "project": "新建作品，选择画面比例",
+    "import": "导入视频/图片素材，按时间线顺序排列",
+    "cut": "在时间线上分割并删除多余片段",
+    "transition": "在片段之间添加转场",
+    "captions": "使用自动字幕/文字功能添加字幕并统一样式",
+    "tts": "使用 AI 配音/文字转语音选择音色",
+    "stickers": "添加贴纸/特效元素",
+    "music": "添加背景音乐并按节拍对齐",
+    "color": "使用滤镜/调色",
+    "speed": "调整片段速度",
+    "export": "导出 1080P MP4",
+    "composite": "导入 AI 生成镜头，用抠像/画中画功能与实拍合成，统一滤镜色调"
+  },
+  "note": "Hypit 的具体菜单名称请按你使用的版本在 app/edit_tool_library/hypit.json 中调整"
+}

@@ -1,0 +1,40 @@
+{
+  "id": "pika",
+  "name": "Pika",
+  "media": "video",
+  "lang": "en",
+  "max_chars": 400,
+  "structure": [
+    "subject",
+    "action",
+    "scene",
+    "camera",
+    "style"
+  ],
+  "template": "{subject} {action}, {scene}, {camera}, {lighting}, {style}",
+  "camera_vocab": [
+    "zoom in",
+    "zoom out",
+    "pan left",
+    "pan right",
+    "rotate",
+    "tilt up"
+  ],
+  "negative": {
+    "supported": true,
+    "default": "blurry, distorted, low quality, watermark"
+  },
+  "params": {
+    "aspect_ratios": [
+      "16:9",
+      "9:16",
+      "1:1"
+    ],
+    "duration": "按界面选项",
+    "syntax": "参数（比例/运镜强度/负向）在界面设置"
+  },
+  "tips": [
+    "英文短句",
+    "运镜一次只写一种"
+  ]
+}

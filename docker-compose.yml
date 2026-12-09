@@ -5,17 +5,44 @@ services:
     container_name: linggan-shengtan
     ports:
       - "8080:8080"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
-      # 数据放本机 ./data，想换目录就改冒号左边，例如 D:/灵感圣坛:/data
-      - ./data:/data
+      - ${LINGGAN_HOST_DATA_DIR:-./data}:/data
+      - ${LINGGAN_NAS_MOUNT:-./data}:${LINGGAN_NAS_MOUNT_TARGET:-/nas-storage}
+      - ${RELAY_CONFIG_DIR:-./relay-config}:/relay-config:ro
     environment:
       LINGGAN_DATA_DIR: /data
-      # Docker 部署默认开 OTP 登录：第一次打开扫码绑定，设置里可换绑；本地 EXE 不用 OTP
+      LINGGAN_CONFIG_FILE: /data/linggan.config.json
+      LINGGAN_PORT: "8080"
       LINGGAN_AUTH_MODE: otp
       LINGGAN_SESSION_DAYS: "7"
-      # AI 反推 / AI 检索用的 key，不配也能用（走关键词兜底），不要把真 key 提交进 git
-      GEMINI_API_KEY: ""
-      GEMINI_MODEL: gemini-2.5-flash
-      OLLAMA_URL: http://host.docker.internal:11434
-      OLLAMA_MODEL: qwen2.5vl:3b
+      LINGGAN_CREATOR_PASSWORD: "${LINGGAN_CREATOR_PASSWORD:-}"
+      LINGGAN_PUBLIC_URL: "${LINGGAN_PUBLIC_URL:-}"
+      LINGGAN_RELAY_AUTO_TUNNEL: "${LINGGAN_RELAY_AUTO_TUNNEL:-1}"
+      LINGGAN_RELAY_SCAN_DIRS: "${LINGGAN_RELAY_SCAN_DIRS:-/relay-config:/root/.cloudflared:/etc/cloudflared:/etc/frp:/etc/caddy}"
+      LINGGAN_RELAY_CONFIG_PATHS: "${LINGGAN_RELAY_CONFIG_PATHS:-}"
+      LINGGAN_DDNS_CONFIG_PATH: "${LINGGAN_DDNS_CONFIG_PATH:-}"
+      LINGGAN_AGENT_TOKEN: "${LINGGAN_AGENT_TOKEN:-}"
+      LINGGAN_MCP_REQUIRE_AUTH: "${LINGGAN_MCP_REQUIRE_AUTH:-}"
+      GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
+      GEMINI_MODEL: "${GEMINI_MODEL:-gemini-2.5-flash}"
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
+      DEEPSEEK_API_KEY: "${DEEPSEEK_API_KEY:-}"
+      DASHSCOPE_API_KEY: "${DASHSCOPE_API_KEY:-}"
+      LINGGAN_AI_PROXY: "${LINGGAN_AI_PROXY:-}"
+      OLLAMA_URL: "${OLLAMA_URL:-http://host.docker.internal:11434}"
+      OLLAMA_MODEL: "${OLLAMA_MODEL:-qwen2.5vl:3b}"
+      COBALT_API_URL: "${COBALT_API_URL:-}"
+      TIKHUB_API_KEY: "${TIKHUB_API_KEY:-}"
+      LINGGAN_DOWNLOAD_PROXY: "${LINGGAN_DOWNLOAD_PROXY:-}"
     restart: unless-stopped
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: linggan-cloudflared
+    profiles: ["tunnel"]
+    command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN}
+    restart: unless-stopped
+    depends_on:
+      - app

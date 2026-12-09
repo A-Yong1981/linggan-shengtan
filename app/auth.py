@@ -13,10 +13,14 @@ import sys
 import time
 from pathlib import Path
 
-from .config import DATA_DIR
+from .config import get_data_dir
+from .settings import load_settings, save_settings
 
-AUTH_FILE = DATA_DIR / "auth.json"
 SESSION_DAYS = int(os.environ.get("LINGGAN_SESSION_DAYS", "7") or 7)
+
+
+def _auth_file() -> Path:
+    return get_data_dir() / "auth.json"
 
 
 def auth_mode() -> str:
@@ -26,9 +30,54 @@ def auth_mode() -> str:
     return os.environ.get("LINGGAN_AUTH_MODE", "none").strip().lower() or "none"
 
 
+def agent_token() -> str:
+    """非本机智能体可选静态访问令牌（LINGGAN_AGENT_TOKEN），用于 Docker OTP 模式下远程免扫码调用。"""
+    return os.environ.get("LINGGAN_AGENT_TOKEN", "").strip()
+
+
+def mcp_token() -> str:
+    """MCP 远程访问令牌：优先 LINGGAN_AGENT_TOKEN，其次配置中的 mcp_auth.token（首次自动生成）。"""
+    env_tok = agent_token()
+    if env_tok:
+        return env_tok
+    cfg = load_settings().get("mcp_auth") or {}
+    tok = str(cfg.get("token") or "").strip()
+    if not tok:
+        tok = "lg_mcp_" + secrets.token_urlsafe(20)
+        save_settings({"mcp_auth": {"token": tok}})
+    return tok
+
+
+def regenerate_mcp_token() -> str:
+    tok = "lg_mcp_" + secrets.token_urlsafe(20)
+    save_settings({"mcp_auth": {"token": tok}})
+    return tok
+
+
+def mcp_require_auth() -> bool:
+    raw = os.environ.get("LINGGAN_MCP_REQUIRE_AUTH", "").strip().lower()
+    if raw in ("0", "false", "no"):
+        return False
+    if raw in ("1", "true", "yes"):
+        return True
+    cfg = load_settings().get("mcp_auth") or {}
+    return bool(cfg.get("require_auth", True))
+
+
+def set_mcp_auth(require_auth: bool | None = None, regenerate: bool = False) -> dict:
+    patch: dict = {}
+    if require_auth is not None:
+        patch["require_auth"] = bool(require_auth)
+    if regenerate:
+        patch["token"] = "lg_mcp_" + secrets.token_urlsafe(20)
+    if patch:
+        save_settings({"mcp_auth": patch})
+    return {"require_auth": mcp_require_auth(), "token": mcp_token()}
+
+
 def _load() -> dict:
     try:
-        with open(AUTH_FILE, encoding="utf-8") as f:
+        with open(_auth_file(), encoding="utf-8") as f:
             d = json.load(f)
             return d if isinstance(d, dict) else {}
     except Exception:
@@ -36,14 +85,16 @@ def _load() -> dict:
 
 
 def _save(d: dict) -> None:
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    tmp = AUTH_FILE.with_suffix(".tmp")
+    data_dir = get_data_dir()
+    auth_file = _auth_file()
+    data_dir.mkdir(parents=True, exist_ok=True)
+    tmp = auth_file.with_suffix(".tmp")
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(d, f, ensure_ascii=False)
     os.chmod(tmp, 0o600)
-    os.replace(tmp, AUTH_FILE)
+    os.replace(tmp, auth_file)
     try:
-        os.chmod(AUTH_FILE, 0o600)
+        os.chmod(auth_file, 0o600)
     except Exception:
         pass
 
@@ -137,6 +188,12 @@ def login(code: str) -> str | None:
 def check_token(token: str | None) -> bool:
     if not token:
         return False
+    static_tok = agent_token()
+    if static_tok and hmac.compare_digest(token, static_tok):
+        return True
+    m_tok = mcp_token()
+    if m_tok and hmac.compare_digest(token, m_tok):
+        return True
     d = _load()
     exp = (d.get("sessions") or {}).get(token)
     return bool(exp and exp > int(time.time()))
@@ -150,3 +207,97 @@ def logout(token: str | None) -> None:
     sessions.pop(token, None)
     d["sessions"] = sessions
     _save(d)
+
+
+# ---------- 创作者工作台密码隔离（本地与 Docker 通用，PBKDF2-HMAC-SHA256） ----------
+
+def _hash_password(password: str, salt: str | None = None) -> str:
+    s = salt or secrets.token_hex(16)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), s.encode("utf-8"), 120_000)
+    return f"pbkdf2_sha256${s}${dk.hex()}"
+
+
+def _verify_password_hash(password: str, stored: str) -> bool:
+    try:
+        alg, salt, digest = stored.split("$", 2)
+        if alg != "pbkdf2_sha256":
+            return False
+        cand = _hash_password(password, salt=salt)
+        return hmac.compare_digest(cand, stored)
+    except Exception:
+        return False
+
+
+def _creator_secret() -> str:
+    cfg = load_settings().get("creator_auth") or {}
+    sec = str(cfg.get("token_secret") or "").strip()
+    if not sec:
+        sec = secrets.token_hex(32)
+        save_settings({"creator_auth": {"token_secret": sec}})
+    return sec
+
+
+def is_creator_password_set() -> bool:
+    if os.environ.get("LINGGAN_CREATOR_PASSWORD", "").strip():
+        return True
+    cfg = load_settings().get("creator_auth") or {}
+    return bool(str(cfg.get("password_hash") or "").strip())
+
+
+def set_creator_password(new_password: str) -> dict:
+    pwd = (new_password or "").strip()
+    if len(pwd) < 4:
+        return {"ok": False, "error": "创作者密码至少需要 4 位"}
+    cfg = load_settings().get("creator_auth") or {}
+    ver = int(cfg.get("token_version") or 1) + 1
+    sec = str(cfg.get("token_secret") or "").strip() or secrets.token_hex(32)
+    save_settings({
+        "creator_auth": {
+            "password_hash": _hash_password(pwd),
+            "token_secret": sec,
+            "token_version": ver,
+        }
+    })
+    return {"ok": True}
+
+
+def verify_creator_password(password: str) -> bool:
+    pwd = (password or "").strip()
+    if not pwd:
+        return False
+    env_pwd = os.environ.get("LINGGAN_CREATOR_PASSWORD", "").strip()
+    cfg = load_settings().get("creator_auth") or {}
+    stored = str(cfg.get("password_hash") or "").strip()
+    if stored:
+        return _verify_password_hash(pwd, stored)
+    if env_pwd:
+        return hmac.compare_digest(pwd, env_pwd)
+    return False
+
+
+def create_creator_token() -> str:
+    cfg = load_settings().get("creator_auth") or {}
+    ver = int(cfg.get("token_version") or 1)
+    exp = int(time.time()) + SESSION_DAYS * 86400
+    payload = f"{ver}.{exp}"
+    sig = hmac.new(_creator_secret().encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{payload}.{sig}"
+
+
+def check_creator_token(token: str | None) -> bool:
+    if not token:
+        return False
+    try:
+        ver_s, exp_s, sig = token.split(".", 2)
+        ver = int(ver_s)
+        exp = int(exp_s)
+    except Exception:
+        return False
+    if exp <= int(time.time()):
+        return False
+    cfg = load_settings().get("creator_auth") or {}
+    cur_ver = int(cfg.get("token_version") or 1)
+    if ver != cur_ver:
+        return False
+    expected = hmac.new(_creator_secret().encode("utf-8"), f"{ver_s}.{exp_s}".encode("utf-8"), hashlib.sha256).hexdigest()
+    return hmac.compare_digest(sig, expected)

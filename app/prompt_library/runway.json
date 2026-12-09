@@ -1,0 +1,41 @@
+{
+  "id": "runway",
+  "name": "Runway（Gen 系列）",
+  "media": "video",
+  "lang": "en",
+  "max_chars": 500,
+  "structure": [
+    "camera movement",
+    "establishing scene",
+    "subject & action",
+    "additional details"
+  ],
+  "template": "{camera}: {scene}. {subject} {action}. {lighting}, {style}.",
+  "camera_vocab": [
+    "static camera",
+    "handheld",
+    "dolly in",
+    "truck left",
+    "crane up",
+    "FPV",
+    "orbit"
+  ],
+  "negative": {
+    "supported": false,
+    "note": "不要写否定句（如 no clouds），只描述想要的画面"
+  },
+  "params": {
+    "aspect_ratios": [
+      "16:9",
+      "9:16",
+      "1:1"
+    ],
+    "duration": "5s / 10s",
+    "syntax": "界面设置时长与比例"
+  },
+  "tips": [
+    "英文；镜头运动写在最前",
+    "避免否定描述",
+    "图生视频时只写运动"
+  ]
+}

@@ -1,0 +1,21 @@
+{
+  "id": "miaoxing",
+  "name": "喵兴影业",
+  "media": "video",
+  "agent_preamble": "你是一个可以操控“喵兴影业”的 AI 剪辑智能体。请按以下工作流完成剪辑；没有对应功能的步骤请用最接近的功能替代并说明。",
+  "ops": {
+    "project": "新建项目，设置画面比例与分辨率",
+    "import": "导入素材到时间线",
+    "cut": "分割并删除多余片段",
+    "transition": "添加转场",
+    "captions": "添加字幕并统一样式",
+    "tts": "AI 配音",
+    "stickers": "添加贴纸",
+    "music": "添加背景音乐并卡点",
+    "color": "滤镜调色",
+    "speed": "变速",
+    "export": "导出 1080P MP4",
+    "composite": "导入 AI 生成镜头，用抠像/画中画功能与实拍合成，统一滤镜色调"
+  },
+  "note": "具体菜单名称请按实际版本在 app/edit_tool_library/miaoxing.json 中调整"
+}

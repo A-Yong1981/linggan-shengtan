@@ -1,0 +1,20 @@
+{
+  "id": "premiere",
+  "name": "Adobe Premiere Pro",
+  "media": "video",
+  "agent_preamble": "你是一个可以操控 Adobe Premiere Pro 的剪辑智能体（可通过 UXP/ExtendScript 脚本或界面操作）。请按以下步骤执行，每步完成后汇报时间线状态。",
+  "ops": {
+    "project": "新建项目 → 新建序列，设置帧尺寸、帧率与像素长宽比",
+    "import": "项目面板导入素材，按顺序放入 V1 轨",
+    "cut": "剃刀工具 (C) 或 Ctrl+K 在时间码处切开，波纹删除多余片段",
+    "transition": "效果面板 → 视频过渡，拖到剪辑点并设置时长",
+    "captions": "文本面板 → 转录序列 → 创建字幕；在基本图形面板设置样式",
+    "tts": "配音外部生成后导入 A1 轨；或使用插件 TTS",
+    "stickers": "基本图形面板添加图形/动态贴纸到 V2/V3 轨",
+    "music": "音乐放 A2 轨，用标记 (M) 标出节拍点并对齐剪辑点",
+    "color": "Lumetri 颜色面板：基本校正 + 创意 LUT",
+    "speed": "右键 → 速度/持续时间，或时间重映射",
+    "export": "文件 → 导出 → 媒体：H.264，匹配序列设置，比特率 VBR 1 次 10-16 Mbps",
+    "composite": "AI 镜头导入 V2 轨；Ultra Key 或对象蒙版抠像，嵌套序列合成，Lumetri 匹配色彩，必要时加胶片颗粒统一质感"
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "id": "midjourney",
+  "name": "Midjourney",
+  "media": "image",
+  "lang": "en",
+  "max_chars": 500,
+  "structure": [
+    "subject",
+    "details",
+    "environment",
+    "composition",
+    "lighting",
+    "style/medium",
+    "parameters"
+  ],
+  "template": "{subject}, {scene}, {camera}, {lighting}, {style}, {mood} --ar {aspect} --style raw",
+  "camera_vocab": [
+    "close-up",
+    "macro shot",
+    "flat lay",
+    "top-down view",
+    "eye-level",
+    "wide angle",
+    "shallow depth of field"
+  ],
+  "negative": {
+    "supported": true,
+    "syntax": "--no 元素1, 元素2"
+  },
+  "params": {
+    "aspect_ratios": [
+      "1:1",
+      "3:4",
+      "9:16",
+      "16:9"
+    ],
+    "syntax": "--ar 比例；--no 排除元素；参考图链接放最前；风格参考 --sref"
+  },
+  "tips": [
+    "英文逗号短语",
+    "参数放最后",
+    "客户产品图可作为图片提示（URL 放最前）"
+  ]
+}

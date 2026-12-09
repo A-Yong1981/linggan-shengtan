@@ -1,30 +1,45 @@
-"""SQLite + FTS5 全文检索。数据库文件在数据目录里，删库能从 meta.json 重建。"""
+"""SQLite + FTS5 全文检索 + 向量记忆表。数据库文件在数据目录里，删库能从 meta.json 重建。"""
 import json
 import sqlite3
 from pathlib import Path
 
-from .config import DB_PATH, LIBRARY_DIR, ensure_dirs
+from .config import ensure_dirs, get_db_path, get_library_dir
+
+# 结构化 JSON 字段（数据库里存 JSON 字符串，读出来还原成 dict/list）
+JSON_FIELDS = ("recreate_prompts", "edit_workflows", "prompt_ratings", "analysis_slots")
 
 FIELDS = [
-    "id", "title", "media_type", "l1", "l2", "l3", "prompt", "prompt_source",
+    "id", "title", "theme", "media_type", "l1", "l2", "l3", "prompt", "prompt_source",
     "source_url", "author", "platform", "keywords", "tags",
     "editing_technique", "voice_tone", "subtitle_style", "sticker_style",
     "creation_mode", "ai_model", "edit_tool", "edit_workflow",
     "duration", "width", "height", "rel_path", "preview_path",
     "frame_start", "frame_middle", "frame_end", "original_path", "created_at",
+    # v3：素材来源 / 智能体拆解任务状态 / 按模型与剪辑软件的复刻包
+    "source_kind", "analysis_status", "analysis_mode", "analysis_error", "user_note",
+    "recreate_prompts", "edit_workflows", "prompt_ratings", "analysis_slots", "updated_at",
 ]
+
+NEW_TEXT_COLS = ("theme", "creation_mode", "ai_model", "edit_tool", "edit_workflow",
+                 "source_kind", "analysis_status", "analysis_mode", "analysis_error", "user_note",
+                 "recreate_prompts", "edit_workflows", "prompt_ratings", "analysis_slots", "updated_at")
+
+# 未完成智能体拆解的状态（客户展厅不展示）
+PENDING_STATUSES = ("queued", "ready", "claimed", "failed")
+
 
 def connect() -> sqlite3.Connection:
     ensure_dirs()
-    conn = sqlite3.connect(str(DB_PATH))
+    conn = sqlite3.connect(str(get_db_path()), timeout=30)
     conn.row_factory = sqlite3.Row
     return conn
+
 
 def init_db() -> None:
     conn = connect()
     try:
         conn.execute("""CREATE TABLE IF NOT EXISTS items (
-            id TEXT PRIMARY KEY, title TEXT, media_type TEXT, l1 TEXT, l2 TEXT, l3 TEXT,
+            id TEXT PRIMARY KEY, title TEXT, theme TEXT, media_type TEXT, l1 TEXT, l2 TEXT, l3 TEXT,
             prompt TEXT, prompt_source TEXT, source_url TEXT, author TEXT, platform TEXT,
             keywords TEXT, tags TEXT, editing_technique TEXT, voice_tone TEXT,
             subtitle_style TEXT, sticker_style TEXT,
@@ -33,27 +48,45 @@ def init_db() -> None:
             height INTEGER, rel_path TEXT, preview_path TEXT, frame_start TEXT,
             frame_middle TEXT, frame_end TEXT, original_path TEXT, created_at TEXT
         )""")
-        # 老库升级：已有的 linggan.db 没有创作方案这 4 列就补上，不删数据
+        # 老库升级：补齐缺失列，不删数据
         cols = [r[1] for r in conn.execute("PRAGMA table_info(items)").fetchall()]
-        for col in ("creation_mode", "ai_model", "edit_tool", "edit_workflow"):
+        for col in NEW_TEXT_COLS:
             if col not in cols:
                 conn.execute(f"ALTER TABLE items ADD COLUMN {col} TEXT")
-        # FTS5 全文表：标题、提示词、关键词、标签、作者、分类
+        fts_cols = [r[1] for r in conn.execute("PRAGMA table_info(items_fts)").fetchall()]
+        if fts_cols and "theme" not in fts_cols:
+            conn.execute("DROP TRIGGER IF EXISTS items_ai")
+            conn.execute("DROP TRIGGER IF EXISTS items_ad")
+            conn.execute("DROP TABLE IF EXISTS items_fts")
         conn.execute("""CREATE VIRTUAL TABLE IF NOT EXISTS items_fts USING fts5(
-            id UNINDEXED, title, prompt, keywords, tags, author, l1, l2, l3,
+            id UNINDEXED, title, theme, prompt, keywords, tags, author, l1, l2, l3,
             content='items', content_rowid='rowid', tokenize='unicode61'
         )""")
         conn.execute("""CREATE TRIGGER IF NOT EXISTS items_ai AFTER INSERT ON items BEGIN
-            INSERT INTO items_fts(rowid, id, title, prompt, keywords, tags, author, l1, l2, l3)
-            VALUES (new.rowid, new.id, new.title, new.prompt, new.keywords, new.tags, new.author, new.l1, new.l2, new.l3);
+            INSERT INTO items_fts(rowid, id, title, theme, prompt, keywords, tags, author, l1, l2, l3)
+            VALUES (new.rowid, new.id, new.title, new.theme, new.prompt, new.keywords, new.tags, new.author, new.l1, new.l2, new.l3);
         END""")
         conn.execute("""CREATE TRIGGER IF NOT EXISTS items_ad AFTER DELETE ON items BEGIN
-            INSERT INTO items_fts(items_fts, rowid, id, title, prompt, keywords, tags, author, l1, l2, l3)
-            VALUES ('delete', old.rowid, old.id, old.title, old.prompt, old.keywords, old.tags, old.author, old.l1, old.l2, old.l3);
+            INSERT INTO items_fts(items_fts, rowid, id, title, theme, prompt, keywords, tags, author, l1, l2, l3)
+            VALUES ('delete', old.rowid, old.id, old.title, old.theme, old.prompt, old.keywords, old.tags, old.author, old.l1, old.l2, old.l3);
         END""")
+        if fts_cols and "theme" not in fts_cols:
+            conn.execute("INSERT INTO items_fts(items_fts) VALUES('rebuild')")
+        # 一层分类改名：电商视觉 → 虚实合成（老数据平滑迁移）
+        if conn.execute("SELECT 1 FROM items WHERE l1='电商视觉' LIMIT 1").fetchone():
+            conn.execute("UPDATE items SET l1='虚实合成', source_kind=COALESCE(NULLIF(source_kind,''),'hybrid') WHERE l1='电商视觉'")
+            conn.execute("INSERT INTO items_fts(items_fts) VALUES('rebuild')")
+        # 向量记忆：每条素材/每条提示词一行，float32 BLOB
+        conn.execute("""CREATE TABLE IF NOT EXISTS memory_vectors (
+            key TEXT PRIMARY KEY, item_id TEXT, kind TEXT, target TEXT, text TEXT,
+            rating INTEGER DEFAULT 0, dim INTEGER, backend TEXT, vec BLOB, updated_at TEXT
+        )""")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_mem_item ON memory_vectors(item_id)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_mem_kind ON memory_vectors(kind, target)")
         conn.commit()
     finally:
         conn.close()
+
 
 def _row_to_dict(row) -> dict:
     if row is None:
@@ -62,20 +95,46 @@ def _row_to_dict(row) -> dict:
     for k in ("keywords", "tags"):
         v = d.get(k) or ""
         d[k] = [x for x in v.split(",") if x] if isinstance(v, str) else v
+    for k in JSON_FIELDS:
+        v = d.get(k)
+        if isinstance(v, str) and v.strip():
+            try:
+                d[k] = json.loads(v)
+            except Exception:
+                d[k] = {}
+        elif not isinstance(v, (dict, list)):
+            d[k] = {}
     return d
+
 
 def _list_to_str(v) -> str:
     if isinstance(v, (list, tuple)):
-        return ",".join(str(x) for x in v)
+        return ",".join(str(x).strip() for x in v if str(x).strip())
     return str(v or "")
+
 
 def upsert_item(item: dict) -> dict:
     init_db()
     conn = connect()
     try:
         data = {k: item.get(k, "") for k in FIELDS}
+        if data.get("l1") == "电商视觉":
+            data["l1"] = "虚实合成"
         data["keywords"] = _list_to_str(item.get("keywords", []))
         data["tags"] = _list_to_str(item.get("tags", []))
+        for k in JSON_FIELDS:
+            v = item.get(k)
+            data[k] = json.dumps(v, ensure_ascii=False) if isinstance(v, (dict, list)) else str(v or "")
+        for k in ("duration",):
+            try:
+                data[k] = float(data[k] or 0)
+            except Exception:
+                data[k] = 0
+        for k in ("width", "height"):
+            try:
+                data[k] = int(data[k] or 0)
+            except Exception:
+                data[k] = 0
         cols = ", ".join(FIELDS)
         placeholders = ", ".join("?" for _ in FIELDS)
         conn.execute(
@@ -87,6 +146,19 @@ def upsert_item(item: dict) -> dict:
     finally:
         conn.close()
 
+
+def delete_item(item_id: str) -> bool:
+    init_db()
+    conn = connect()
+    try:
+        cur = conn.execute("DELETE FROM items WHERE id=?", (item_id,))
+        conn.execute("DELETE FROM memory_vectors WHERE item_id=?", (item_id,))
+        conn.commit()
+        return cur.rowcount > 0
+    finally:
+        conn.close()
+
+
 def get_item(item_id: str) -> dict:
     init_db()
     conn = connect()
@@ -96,54 +168,101 @@ def get_item(item_id: str) -> dict:
     finally:
         conn.close()
 
-def count_items() -> int:
+
+def get_items(ids: list[str]) -> list[dict]:
+    out = []
+    for i in ids or []:
+        it = get_item(str(i))
+        if it:
+            out.append(it)
+    return out
+
+
+def count_items(only_done: bool = False) -> int:
     init_db()
     conn = connect()
     try:
+        if only_done:
+            ph = ",".join("?" for _ in PENDING_STATUSES)
+            return conn.execute(
+                f"SELECT COUNT(*) FROM items WHERE COALESCE(analysis_status,'') NOT IN ({ph})", PENDING_STATUSES
+            ).fetchone()[0]
         return conn.execute("SELECT COUNT(*) FROM items").fetchone()[0]
     finally:
         conn.close()
 
+
+def _split_terms(q: str) -> list[str]:
+    import re
+    terms = [t for t in re.split(r"[\s,，、;；]+", q or "") if t]
+    return list(dict.fromkeys(terms))[:12]
+
+
 def list_items(filters: dict | None = None, limit: int = 100) -> list[dict]:
+    """筛选 + 全文检索。
+
+    filters: media_type/l1/l2/l3/creation_mode/source_kind 精确匹配；
+             q 多词检索（FTS5 命中 ∪ 每个词 LIKE 命中，中文短语也能搜到）；
+             status: 'done'（默认给客户用，只看已拆解完成）/ 'pending'（待智能体处理）/ 'all'。
+    """
     init_db()
     filters = filters or {}
     conn = connect()
     try:
         sql = "SELECT * FROM items WHERE 1=1"
         args: list = []
-        for key in ("media_type", "l1", "l2", "l3", "creation_mode", "ai_model", "edit_tool"):
+        for key in ("media_type", "l1", "l2", "l3", "creation_mode", "ai_model", "edit_tool", "source_kind"):
             if filters.get(key):
                 sql += f" AND {key}=?"
                 args.append(filters[key])
-        if filters.get("q"):
-            # FTS5 全文搜：先查 fts 表拿 id 顺序，再按它过滤
-            q = filters["q"].strip()
-            # unicode61 分词对中文是按字切，短词直接 MATCH；含空格时用 OR 连接
-            terms = [t for t in q.replace(",", " ").split() if t]
-            fts_q = " OR ".join(f'"{t}"' for t in terms) if terms else q
-            try:
-                rows = conn.execute(
-                    "SELECT id FROM items_fts WHERE items_fts MATCH ? LIMIT ?",
-                    (fts_q, limit),
-                ).fetchall()
-                ids = [r[0] for r in rows]
-            except Exception:
-                ids = []
-            if ids:
-                ph = ",".join("?" for _ in ids)
-                sql += f" AND id IN ({ph})"
-                args.extend(ids)
-            else:
-                # FTS 没命中就退回 LIKE 兜底（中文短语常用）
-                sql += " AND (title LIKE ? OR prompt LIKE ? OR keywords LIKE ? OR tags LIKE ? OR author LIKE ?)"
-                like = f"%{q}%"
-                args.extend([like] * 5)
+        status = (filters.get("status") or "all").lower()
+        ph = ",".join("?" for _ in PENDING_STATUSES)
+        if status == "done":
+            sql += f" AND COALESCE(analysis_status,'') NOT IN ({ph})"
+            args.extend(PENDING_STATUSES)
+        elif status == "pending":
+            sql += f" AND COALESCE(analysis_status,'') IN ({ph})"
+            args.extend(PENDING_STATUSES)
+        q = (filters.get("q") or "").strip()
+        if q:
+            terms = _split_terms(q)
+            fts_ids: list[str] = []
+            if terms:
+                fts_q = " OR ".join('"' + t.replace('"', "") + '"' for t in terms)
+                try:
+                    rows = conn.execute(
+                        "SELECT id FROM items_fts WHERE items_fts MATCH ? LIMIT 500", (fts_q,)
+                    ).fetchall()
+                    fts_ids = [r[0] for r in rows]
+                except Exception:
+                    fts_ids = []
+            ors = []
+            like_fields = ("title", "theme", "prompt", "keywords", "tags", "author", "user_note", "l2", "l3")
+            for t in terms or [q]:
+                like = f"%{t}%"
+                ors.append("(" + " OR ".join(f"{f} LIKE ?" for f in like_fields) + ")")
+                args.extend([like] * len(like_fields))
+            if fts_ids:
+                ors.append("id IN (" + ",".join("?" for _ in fts_ids) + ")")
+                args.extend(fts_ids)
+            sql += " AND (" + " OR ".join(ors) + ")"
         sql += " ORDER BY created_at DESC LIMIT ?"
-        args.append(limit)
+        args.append(int(limit or 100))
         rows = conn.execute(sql, args).fetchall()
-        return [_row_to_dict(r) for r in rows]
+        items = [_row_to_dict(r) for r in rows]
+        if q and len(items) > 1:
+            # 命中词越多越靠前
+            terms = _split_terms(q) or [q]
+
+            def score(it: dict) -> int:
+                blob = " ".join(str(it.get(k) or "") for k in ("title", "theme", "prompt", "user_note", "l2", "l3"))
+                blob += " " + " ".join(it.get("keywords") or []) + " " + " ".join(it.get("tags") or [])
+                return sum(1 for t in terms if t in blob)
+            items.sort(key=score, reverse=True)
+        return items
     finally:
         conn.close()
+
 
 def rebuild_index() -> dict:
     """从 data/library 下所有 meta.json 重建数据库。返回重建条数。"""
@@ -156,8 +275,9 @@ def rebuild_index() -> dict:
     finally:
         conn.close()
     count = 0
-    if LIBRARY_DIR.exists():
-        for meta_path in sorted(LIBRARY_DIR.rglob("meta.json")):
+    lib_dir = get_library_dir()
+    if lib_dir.exists():
+        for meta_path in sorted(lib_dir.rglob("meta.json")):
             try:
                 with open(meta_path, encoding="utf-8") as f:
                     item = json.load(f)
@@ -166,4 +286,9 @@ def rebuild_index() -> dict:
                     count += 1
             except Exception:
                 continue
+    try:
+        from .vector_memory import reindex_all
+        reindex_all()
+    except Exception:
+        pass
     return {"rebuilt": count}

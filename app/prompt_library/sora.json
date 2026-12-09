@@ -1,0 +1,44 @@
+{
+  "id": "sora",
+  "name": "Sora",
+  "media": "video",
+  "lang": "en",
+  "max_chars": 800,
+  "structure": [
+    "shot type",
+    "subject",
+    "action",
+    "setting",
+    "camera movement",
+    "lighting",
+    "style",
+    "mood"
+  ],
+  "template": "{camera}. {subject} {action} in {scene}. {lighting}. {style}, {mood}.",
+  "camera_vocab": [
+    "slow push-in",
+    "handheld tracking shot",
+    "aerial drone shot",
+    "static wide shot",
+    "macro close-up",
+    "orbit around the subject",
+    "rack focus"
+  ],
+  "negative": {
+    "supported": false
+  },
+  "params": {
+    "aspect_ratios": [
+      "9:16",
+      "16:9",
+      "1:1"
+    ],
+    "duration": "按界面选项",
+    "syntax": "比例/时长在界面设置"
+  },
+  "tips": [
+    "英文、像写分镜脚本一样描述",
+    "按镜头时间顺序描述画面变化",
+    "写清镜头类型与光线"
+  ]
+}

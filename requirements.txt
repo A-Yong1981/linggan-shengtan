@@ -4,6 +4,8 @@ requests==2.32.3
 Pillow==11.1.0
 python-multipart==0.0.20
 qrcode==7.4.2
+PySocks==1.7.1
+yt-dlp>=2025.1.15
 # 说明：python-multipart 是 FastAPI 接收文件上传必需的配套库，不算业务依赖。
 # qrcode 只用来在 OTP 绑定页生成二维码；装不上也不影响绑定（前端改显示密钥手动输）。
 # MCP 不引入 mcp/fastmcp，用 Python 标准库手写 JSON-RPC（见 app/mcp_server.py）。

@@ -9,3 +9,11 @@ build/
 *.spec.bak
 .env
 .DS_Store
+relay-config/
+linggan.config.json
+backups/
+*.zip
+*.tar.gz
+*.log
+linggan-shengtan/
+auth.json

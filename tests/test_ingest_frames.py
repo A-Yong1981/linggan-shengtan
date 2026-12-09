@@ -12,6 +12,7 @@ def main():
     import os
     tmp_data = Path(tempfile.mkdtemp(prefix="linggan-test-"))
     os.environ["LINGGAN_DATA_DIR"] = str(tmp_data)
+    os.environ["LINGGAN_CONFIG_FILE"] = str(tmp_data / "linggan.config.json")
     # config 在 import 时读环境变量，所以要在 import app 之前设好
     from PIL import Image
     from app import db

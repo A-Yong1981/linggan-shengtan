@@ -1,0 +1,49 @@
+{
+  "id": "wan22",
+  "name": "Wan2.2（通义万相 / ComfyUI）",
+  "media": "video",
+  "lang": "zh_or_en",
+  "max_chars": 600,
+  "structure": [
+    "主体",
+    "场景",
+    "动作",
+    "镜头运动",
+    "光线",
+    "色调",
+    "风格",
+    "画质"
+  ],
+  "template": "{subject}，{scene}，{action}。{camera}。{lighting}，{style}，{mood}，电影感，高清细节。",
+  "camera_vocab": [
+    "dolly in",
+    "dolly out",
+    "pan left",
+    "pan right",
+    "tilt up",
+    "orbit",
+    "tracking shot",
+    "close-up",
+    "wide shot",
+    "static shot"
+  ],
+  "negative": {
+    "supported": true,
+    "default": "色调艳丽，过曝，静态，细节模糊，字幕，画面灰暗，最差质量，低质量，JPEG压缩残留，丑陋，残缺，多余的手指，畸形，背景人多"
+  },
+  "params": {
+    "aspect_ratios": [
+      "832x480",
+      "480x832",
+      "1280x720",
+      "720x1280"
+    ],
+    "duration": "约 5s（81 帧 @16fps）",
+    "syntax": "ComfyUI 中在节点填写分辨率/帧数/步数；负向提示词放 negative 节点"
+  },
+  "tips": [
+    "中英文均可，镜头运动可直接写英文术语",
+    "描述越具体越稳定",
+    "负向提示词建议保留"
+  ]
+}
