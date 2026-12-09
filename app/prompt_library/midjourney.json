@@ -1,6 +1,6 @@
 {
   "id": "midjourney",
-  "name": "Midjourney",
+  "name": "Midjourney（v6.1 / v7）",
   "media": "image",
   "lang": "en",
   "max_chars": 500,
@@ -13,7 +13,7 @@
     "style/medium",
     "parameters"
   ],
-  "template": "{subject}, {scene}, {camera}, {lighting}, {style}, {mood} --ar {aspect} --style raw",
+  "template": "{subject}, {scene}, {camera}, {lighting}, {style}, {mood} --ar {aspect} --raw",
   "camera_vocab": [
     "close-up",
     "macro shot",
@@ -25,7 +25,7 @@
   ],
   "negative": {
     "supported": true,
-    "syntax": "--no 元素1, 元素2"
+    "syntax": "--no 元素1, 元素2（放末尾，逗号分隔且参数内勿加句号）"
   },
   "params": {
     "aspect_ratios": [
@@ -34,11 +34,10 @@
       "9:16",
       "16:9"
     ],
-    "syntax": "--ar 比例；--no 排除元素；参考图链接放最前；风格参考 --sref"
+    "syntax": "--ar 比例；--raw（v7）/ --style raw（v6）；风格参考 --sref URL；v7 人物/物品一致性用 --oref URL --ow 0-1000；--no 排除元素"
   },
   "tips": [
-    "英文逗号短语",
-    "参数放最后",
-    "客户产品图可作为图片提示（URL 放最前）"
+    "英文逗号短语，全部 -- 参数严格放末尾并用空格隔开",
+    "v7 使用 --raw 去过度美化；用 --oref（替代旧 --cref）保持客户人物/商品一致"
   ]
 }

@@ -16,6 +16,15 @@ from .mcp_audit import record_mcp_event, remember_agent_name, resolve_agent_labe
 from .mcp_tools import PROMPTS, TOOLS, WORKFLOW_TEXT, call_tool
 from .relay import build_integration_payload
 
+SUPPORTED_PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")
+
+
+def negotiate_protocol(requested) -> str:
+    """按 MCP 规范：客户端请求的版本我们支持就原样返回，否则返回我们支持的最新版本。"""
+    r = str(requested or "").strip()
+    return r if r in SUPPORTED_PROTOCOLS else SUPPORTED_PROTOCOLS[0]
+
+
 SERVER_INFO = {"name": "linggan-shengtan", "title": "灵感圣坛", "version": "3.1.0"}
 
 def handle(
@@ -34,7 +43,10 @@ def handle(
     explicit_name = norm_h.get("x-agent-name", "")
 
     if method == "initialize":
-        agent_label = remember_agent_name(client_ip, params.get("clientInfo")) or resolve_agent_label(client_ip, explicit_name, ua)
+        client_name = remember_agent_name(client_ip, params.get("clientInfo"))
+        # 平台专用密钥的平台名优先，其次客户端自报名称（如 claude-ai / cursor）
+        agent_label = (f"{explicit_name}·{client_name}" if (explicit_name and client_name) else explicit_name) or client_name \
+            or resolve_agent_label(client_ip, explicit_name, ua)
         relay = build_integration_payload(
             request_headers=request_headers,
             request_scheme=request_scheme,
@@ -55,7 +67,7 @@ def handle(
             args=params.get("clientInfo"), status="ok", duration_ms=int((time.monotonic() - t0) * 1000),
         )
         return {"jsonrpc": "2.0", "id": rid, "result": {
-            "protocolVersion": "2024-11-05",
+            "protocolVersion": negotiate_protocol(params.get("protocolVersion")),
             "capabilities": {"tools": {}, "prompts": {}},
             "serverInfo": {
                 **SERVER_INFO,
@@ -91,9 +103,20 @@ def handle(
     if method == "prompts/get":
         pname = params.get("name") or PROMPTS[0]["name"]
         pdef = next((p for p in PROMPTS if p["name"] == pname), PROMPTS[0])
-        url = ((params.get("arguments") or {}).get("url") or "").strip()
-        text = WORKFLOW_TEXT if pname != "process_to_lingganshengtan" else (
-            (f"帮我把这个提取、分析到灵感圣坛：{url}\n" if url else "帮我把我刚给的链接/图片/视频提取、分析到灵感圣坛。\n") + WORKFLOW_TEXT)
+        pargs = params.get("arguments") or {}
+        if pname == "video_skeleton_prompt":
+            from .ingest import build_video_analysis_prompt
+            text = build_video_analysis_prompt(context_text=str(pargs.get("context_text") or ""))
+        elif pname == "ai_skeleton_prompt":
+            from .ingest import build_ai_analysis_prompt
+            text = build_ai_analysis_prompt(context_text=str(pargs.get("context_text") or ""))
+        elif pname == "image_skeleton_prompt":
+            from .ingest import build_image_analysis_prompt
+            text = build_image_analysis_prompt(context_text=str(pargs.get("context_text") or ""))
+        else:
+            url = (pargs.get("url") or "").strip()
+            text = WORKFLOW_TEXT if pname != "process_to_lingganshengtan" else (
+                (f"帮我把这个提取、分析到灵感圣坛：{url}\n" if url else "帮我把我刚给的链接/图片/视频提取、分析到灵感圣坛。\n") + WORKFLOW_TEXT)
         return {"jsonrpc": "2.0", "id": rid, "result": {
             "description": pdef["description"],
             "messages": [{"role": "user", "content": {"type": "text", "text": text}}]}}

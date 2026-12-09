@@ -194,6 +194,8 @@ def check_token(token: str | None) -> bool:
     m_tok = mcp_token()
     if m_tok and hmac.compare_digest(token, m_tok):
         return True
+    if token_label(token):
+        return True
     d = _load()
     exp = (d.get("sessions") or {}).get(token)
     return bool(exp and exp > int(time.time()))
@@ -301,3 +303,39 @@ def check_creator_token(token: str | None) -> bool:
         return False
     expected = hmac.new(_creator_secret().encode("utf-8"), f"{ver_s}.{exp_s}".encode("utf-8"), hashlib.sha256).hexdigest()
     return hmac.compare_digest(sig, expected)
+
+
+
+# ---------- 多平台智能体：每个平台一把专用 MCP 密钥（日志里按平台名显示，可单独吊销） ----------
+
+def mcp_clients() -> list[dict]:
+    cfg = load_settings().get("mcp_auth") or {}
+    rows = cfg.get("clients") or []
+    return [r for r in rows if isinstance(r, dict) and r.get("name") and r.get("token")]
+
+
+def token_label(token: str | None) -> str:
+    """专用密钥 → 平台名；主密钥 / 未知返回空。"""
+    if not token:
+        return ""
+    for c in mcp_clients():
+        if hmac.compare_digest(str(c["token"]), str(token)):
+            return str(c["name"])
+    return ""
+
+
+def add_mcp_client(name: str) -> dict:
+    name = str(name or "").strip()[:40]
+    if not name:
+        return {"ok": False, "error": "请填写平台名称"}
+    rows = [c for c in mcp_clients() if c["name"] != name]
+    tok = "lg_mcp_" + secrets.token_urlsafe(20)
+    rows.append({"name": name, "token": tok, "created_at": time.strftime("%Y-%m-%d %H:%M:%S")})
+    save_settings({"mcp_auth": {"clients": rows}})
+    return {"ok": True, "name": name, "token": tok}
+
+
+def remove_mcp_client(name: str) -> dict:
+    rows = [c for c in mcp_clients() if c["name"] != str(name or "").strip()]
+    save_settings({"mcp_auth": {"clients": rows}})
+    return {"ok": True}

@@ -51,6 +51,8 @@
 <div class="ai">
     <input id="aiQuery" placeholder="用一句大白话描述你想要的推广效果，比如：“水果店想拍夏天吸引路人的果汁视频”" onkeydown="if(event.key==='Enter')aiSearch()">
     <button onclick="aiSearch()">✨ 帮我找案例</button>
+    <button type="button" class="btn-img-search" onclick="pickSearchImage()" title="上传一张参考图，按画面找相似案例">📷 以图搜图</button>
+    <input type="file" id="imgSearchFile" accept="image/*" style="display:none" onchange="imageSearch(this)">
   </div>
   <div id="aiResult"></div>
 
@@ -158,6 +160,10 @@
       <div id="mcpStatusBox" style="font-size:13px;line-height:1.7"></div>
     </div>
     <div class="settings-section">
+      <h3>🧠 向量模型（语义检索 / 以文搜图 / 以图搜图） <span id="vectorBadge" style="font-weight:500;font-size:12px;color:#64748b">加载中…</span></h3>
+      <div id="vectorBox" style="font-size:13px;line-height:1.7"></div>
+    </div>
+    <div class="settings-section">
       <h3>💾 数据保存目录与远程存储（本地 / SMB / NFS / WebDAV）</h3>
       <div id="storageBox" style="font-size:13px;line-height:1.7"></div>
     </div>
@@ -252,6 +258,28 @@
       <button class="btn-ghost" onclick="closeQueueModal()">关闭 ✕</button>
     </div>
     <div id="queueBox"></div>
+  </div>
+</div>
+<div id="mcpLogModal" class="prop-modal creator-only" onclick="if(event.target===this)closeMcpLogModal()">
+  <div class="prop-box log-box">
+    <div class="modal-head">
+      <h2>📡 MCP 智能体连接与操作日志</h2>
+      <button class="btn-ghost" onclick="closeMcpLogModal()">关闭 ✕</button>
+    </div>
+    <div class="log-tabs">
+      <button type="button" id="logTabLogs" class="on" onclick="switchLogTab('logs')">操作日志</button>
+      <button type="button" id="logTabAgents" onclick="switchLogTab('agents')">接入的智能体</button>
+      <span class="log-filters" id="logFilters">
+        <select id="logStatus" onchange="reloadMcpLogs()"><option value="">全部状态</option><option value="ok">成功</option><option value="error">失败</option><option value="unauthorized">未授权</option></select>
+        <select id="logAgent" onchange="reloadMcpLogs()"><option value="">全部智能体</option></select>
+        <input id="logQ" placeholder="搜索工具 / 参数 / IP" onkeydown="if(event.key==='Enter')reloadMcpLogs()">
+        <button type="button" class="btn-ghost sm" onclick="reloadMcpLogs()">搜索</button>
+      </span>
+    </div>
+    <div id="mcpLogScroll" class="log-scroll"></div>
+    <div class="log-foot"><span id="mcpLogCount" class="muted"></span>
+      <span><button type="button" class="btn-ghost sm" onclick="clearMcpStatus()">清空日志</button>
+      <button type="button" class="btn-ghost sm" onclick="reloadMcpLogs()">刷新</button></span></div>
   </div>
 </div>
 <script src="app.js"></script>

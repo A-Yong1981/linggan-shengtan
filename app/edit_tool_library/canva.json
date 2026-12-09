@@ -2,16 +2,22 @@
   "id": "canva",
   "name": "Canva 可画",
   "media": "image",
-  "agent_preamble": "你是一个可以操控 Canva 可画的设计智能体。请按以下步骤完成设计。",
+  "agent_preamble": "你是一个可以操控 Canva 可画的平面排版智能体。若环境已连接 Canva 官方远程 MCP（https://mcp.canva.com/mcp），优先通过 MCP 直接创建/搜索设计、替换素材并导出；否则按界面步骤执行。",
+  "skills_mcp": {
+    "preferred": "官方远程 MCP：Canva Official MCP Server（https://mcp.canva.com/mcp，OAuth 授权后可直接在会话中生成、搜索、编辑并导出 Canva 设计）。",
+    "packages": [
+      "官方 MCP: https://mcp.canva.com/mcp (Canva AI Connector)"
+    ]
+  },
   "ops": {
-    "project": "按平台尺寸新建设计（或使用自定义尺寸）",
-    "import": "上传客户素材",
-    "cutout": "使用背景移除功能",
-    "layout": "选择与参考图相近的模板或手动排版",
-    "text": "添加标题/卖点文字，统一品牌字体与颜色",
-    "stickers": "添加元素/贴纸",
-    "color": "调整图片滤镜与色调",
-    "export": "下载 PNG/JPG",
-    "composite": "背景移除抠出实拍主体，叠加到 AI 生成背景上，调整滤镜统一色调"
+    "project": "首页「创建设计」→ 选用对应平台尺寸（或自定义尺寸 px）",
+    "import": "左侧「上传 → 上传文件」导入客户图片或 AI 元素",
+    "cutout": "选中图片 →「编辑照片 → 背景移除（BG Remover）」",
+    "layout": "「设计 → 模板」匹配同构图版式，替换并锁定参考栅格",
+    "text": "「文字 → 添加文本框」填写标题与核心卖点，套用统一品牌字号与对比色",
+    "stickers": "「元素」搜索促销标签/气泡/图标并对齐辅助线",
+    "color": "「编辑照片 → 调整 / 滤镜」统一整体色调",
+    "export": "右上角「分享 → 下载」选择 PNG / JPG（电商长图/高清模式）",
+    "composite": "背景移除抠出实拍商品/人像后置顶图层，底层放入 AI 生成场景图并调节阴影/滤镜"
   }
 }

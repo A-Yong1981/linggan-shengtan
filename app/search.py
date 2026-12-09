@@ -30,6 +30,15 @@ def recommend(query: str, status: str = "done", limit: int = 15) -> dict:
              if status != "done" or (it.get("analysis_status") or "") not in db.PENDING_STATUSES])
     except Exception:
         pass
+    # 以文搜图：CLIP 文本向量 vs 画面向量（配置了图文向量服务时）
+    try:
+        from .vector_memory import clip_available, search_images_by_text
+        if clip_available():
+            ih = search_images_by_text(query, k=limit)
+            add([it for it in db.get_items([h["item_id"] for h in ih if h["similarity"] > 0.18])
+                 if status != "done" or (it.get("analysis_status") or "") not in db.PENDING_STATUSES])
+    except Exception:
+        pass
     if len(items) < 5 and len(filters) > 1:
         add(db.list_items(filters, limit=limit))
     if len(items) < 5:

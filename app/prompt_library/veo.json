@@ -1,6 +1,6 @@
 {
   "id": "veo",
-  "name": "Veo（Google）",
+  "name": "Veo（Google Veo 3）",
   "media": "video",
   "lang": "en",
   "max_chars": 800,
@@ -25,19 +25,20 @@
   ],
   "negative": {
     "supported": true,
-    "default": "blurry, distorted faces, text artifacts, watermark"
+    "default": "blurry, distorted faces, text artifacts, watermark",
+    "syntax": "填写在 API negativePrompt 参数或界面排除栏，直接列名词短语（不用 no / don't）"
   },
   "params": {
     "aspect_ratios": [
       "16:9",
       "9:16"
     ],
-    "duration": "按界面选项",
-    "syntax": "负向内容写在 negative prompt 字段，用名词描述而非 no/don't"
+    "duration": "4s / 6s / 8s（Veo 3 支持原生音频与 1080p/8s，支持续写延长）",
+    "syntax": "aspectRatio 与 durationSeconds 由 API/界面设置；negativePrompt 用名词短语"
   },
   "tips": [
     "英文描述",
-    "可描述音效/环境声/对白",
-    "风格词放最后"
+    "Veo 3 原生支持音频生成：可明确描述环境声、音效、台词与语调（Audio: ...）",
+    "风格与质感想法放后半句"
   ]
 }

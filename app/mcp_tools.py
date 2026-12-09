@@ -44,14 +44,24 @@ WORKFLOW_TEXT = (
 
 _S = {"type": "string"}
 _ANALYSIS_PROPS = {
-    "source_kind": {"type": "string", "description": "ai_generated（全 AI 生成→AI创作）/ real_shot（全实拍→视频剪辑）/ hybrid（实拍与 AI 生成画面合成的双料素材→虚实合成）；一层分类自动跟随"},
+    "source_kind": {"type": "string", "description": "ai_generated（全 AI 生成→AI创作）/ real_shot（全实拍→实拍剪辑）/ hybrid（实拍与 AI 生成画面合成的双料素材→虚实合成）；一层分类自动跟随"},
     "title": _S, "theme": {"type": "string", "description": "一句话讲清主题：讲了什么故事/事件/痛点/卖点"},
-    "prompt": {"type": "string", "description": "通用中文画面描述/复刻提示词"},
-    "l1": {"type": "string", "description": "AI创作 / 视频剪辑 / 虚实合成（由 source_kind 自动决定，可不填）"},
+    "prompt": {"type": "string", "description": "你拆解出的通用中文画面描述/复刻提示词。素材已有原帖原文时不会覆盖原文，而是另存为 agent_prompt"},
+    "original_prompt": {"type": "string", "description": "原帖/作者公开的提示词原文（一字不改保存，之后不可被智能体覆盖）；没有就不传"},
+    "l1": {"type": "string", "description": "AI创作 / 实拍剪辑 / 虚实合成（由 source_kind 自动决定，可不填）"},
     "l2": {"type": "string", "description": "行业，见 taxonomy L2"}, "l3": {"type": "string", "description": "风格，见 taxonomy L3"},
     "keywords": {"type": "string", "description": "6-12 个关键词，逗号分隔：主题/事件/事物/人物/明星网红/IP"},
     "tags": _S, "editing_technique": _S, "voice_tone": _S, "subtitle_style": _S, "sticker_style": _S,
-    "analysis_slots": {"type": "object", "description": "结构化要素：subject, action, scene, camera, lighting, style, mood, audio, composition, frames{start,middle,end}, timeline[{start,end,desc}], segments[{start,end,kind:'real'|'ai',desc}]（hybrid 必填）, en{同字段英文版}"},
+    "analysis_slots": {"type": "object", "description": "结构化要素：subject, action, scene, camera, lighting, style, mood, audio, composition, frames{start,middle,end}, timeline[{start,end,desc}], segments[{start,end,kind:'real'|'ai',desc}]（hybrid 必填）, hook_formula, storyboard_template, hybrid_spec, cn_prompt_template, en_prompt_template, negative_prompt, ai_production_spec, image_commercial_spec, en{同字段英文版}"},
+    "cn_prompt_template": {"type": "string", "description": "纯 AI 素材/商业图片适用：中文 AI 复刻模板（适配即梦/可灵）"},
+    "en_prompt_template": {"type": "string", "description": "纯 AI 素材/商业图片适用：英文 AI 复刻模板（适配 Midjourney/Flux/Veo）"},
+    "negative_prompt": {"type": "string", "description": "纯 AI 素材/商业图片适用：高密度防崩坏负面词"},
+    "ai_production_spec": {"type": "object", "description": "纯 AI 素材适用：{art_medium, lighting_and_material, composition_and_ratio, recommended_workflow, recommended_models, text_layout_tip}"},
+    "image_commercial_spec": {"type": "object", "description": "商业图片适用：{usage_type, composition_and_focus, color_and_lighting, product_integration_mode, text_safe_zone, retouch_and_design_steps, client_material_needed}"},
+    "hook_formula": {"type": "string", "description": "实拍/虚实视频适用：提炼出的通用口播/标题句式公式（使用 {{城市/商圈}}、{{核心主体}}、{{核心卖点}}、{{转化钩子}} 等占位符）"},
+    "storyboard_template": {"type": "string", "description": "实拍/虚实视频适用：15秒通用分镜与剪映执行骨架（0-3秒黄金钩子/3-10秒卖点互动/10-15秒转化/音效与BGM）"},
+    "is_hybrid": {"type": "boolean", "description": "实拍/虚实视频适用：是否为“实拍+AI”虚实合成视频；true 时自动设为 虚实合成(hybrid)"},
+    "hybrid_spec": {"type": "object", "description": "实拍/虚实视频适用：虚实分层复刻清单：{ai_intervention_mode, real_shot_checklist, ai_generation_task, transition_trigger, consistency_anchor, client_threshold}"},
     "recreate_prompts": {"type": "object", "description": "按模型 id 写的复刻/生成提示词，如 {\"kling\": \"...\", \"midjourney\": {\"text\": \"...\", \"negative\": \"...\"}}"},
     "edit_workflows": {"type": "object", "description": "实拍素材必填：按剪辑/修图软件 id 写的 AI 操控指令，如 {\"jianying\": \"...\", \"premiere\": \"...\"}"},
     "analysis_mode": {"type": "string", "description": "agent_full_video / three_frames / image / cover_only"},
@@ -108,6 +118,9 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {"l1": _S, "l2": _S, "l3": _S, "media_type": _S, "limit": {"type": "integer"}}}},
     {"name": "ai_recommend", "description": "大白话检索：本地 AI 解读需求后精准检索素材，返回推荐（带理由）+ 剪辑手法/配音/字幕/贴纸归纳。",
      "inputSchema": {"type": "object", "properties": {"query": _S}, "required": ["query"]}},
+    {"name": "search_similar_images",
+     "description": "按画面找素材（需配置图文向量服务 Chinese-CLIP）：text=以文搜图；image_base64=以图搜图；id=找与某条素材画面相似的素材。",
+     "inputSchema": {"type": "object", "properties": {"text": _S, "image_base64": _S, "id": _S, "limit": {"type": "integer"}}}},
     {"name": "list_proposals", "description": "列出客户提交的推广意向单（含逐条需求、客户素材文件名与对内执行包）。",
      "inputSchema": {"type": "object", "properties": {"limit": {"type": "integer"}}}},
     {"name": "get_proposal", "description": "取一张推广意向单的完整内容（对客确认单 + 每个参考案例的客户需求、素材文件名、复刻提示词与 AI 操控剪辑工作流）。",
@@ -118,6 +131,12 @@ PROMPTS = [
     {"name": "complete_drop_tasks", "description": f"灵感圣坛：完成“丢个灵感”待处理任务（触发语：{DROP_TASK_TRIGGER} / 灵感圣坛丢了灵感帮我处理）", "arguments": []},
     {"name": "process_to_lingganshengtan", "description": "灵感圣坛：把这条链接/这张图/这个视频提取、分析到灵感圣坛", "arguments": [
         {"name": "url", "description": "链接或分享口令（可选）", "required": False}]},
+    {"name": "video_skeleton_prompt", "description": "灵感圣坛：获取实拍剪辑/虚实合成商业短视频的“剥肉留骨，跨行业复刻”拆解提示词模板", "arguments": [
+        {"name": "context_text", "description": "原帖标题/文案（可选）", "required": False}]},
+    {"name": "ai_skeleton_prompt", "description": "灵感圣坛：获取纯 AI 视觉素材（图片/视频）的“剥离主体，跨行业复刻”艺术总监拆解提示词模板", "arguments": [
+        {"name": "context_text", "description": "原帖参考标题/文案（可选）", "required": False}]},
+    {"name": "image_skeleton_prompt", "description": "灵感圣坛：获取商业图片（电商主图/小红书种草图/海报/精修图）的“剥离原商品，跨行业复刻”视觉总监拆解提示词模板", "arguments": [
+        {"name": "context_text", "description": "原帖参考标题/文案（可选）", "required": False}]},
 ]
 
 
@@ -138,7 +157,7 @@ def _brief(item: dict, base_url: str = "", public_url: str = "", full: bool = Fa
     b = {k: item.get(k) for k in keys}
     b["prompt"] = item.get("prompt") if full else (item.get("prompt") or "")[:200]
     if full:
-        for k in ("prompt_source", "recreate_prompts", "edit_workflows", "analysis_slots", "prompt_ratings"):
+        for k in ("prompt_source", "original_prompt", "recreate_prompts", "edit_workflows", "analysis_slots", "prompt_ratings"):
             b[k] = item.get(k)
     else:
         b["recreate_models"] = list((item.get("recreate_prompts") or {}).keys())
@@ -214,7 +233,7 @@ def call_tool(name: str, args: dict, request_headers: dict | None = None, reques
         else:
             if args.get("temp_video_token"):
                 cleanup_temp_video(str(args["temp_video_token"]))
-            res = update_item_fields(iid, data)
+            res = update_item_fields(iid, data, actor="agent")
         if not res.get("ok"):
             return _text({**res, **service_urls})
         left = len(list_pending(500))
@@ -253,6 +272,7 @@ def call_tool(name: str, args: dict, request_headers: dict | None = None, reques
                       "items": [_brief(i, base_url, public_url) for i in rows], **service_urls})
     if name in ("ingest_inspiration", "lingganshengtan"):
         meta = _analysis_args(args)
+        meta["_from_agent"] = True
         want_temp = bool(args.get("keep_temp_video")) or str(args.get("analysis_capability") or "").lower() == "video"
         if args.get("url"):
             item = ingest_url(args["url"], meta=meta, keep_temp_video=want_temp)
@@ -314,6 +334,24 @@ def call_tool(name: str, args: dict, request_headers: dict | None = None, reques
         recs = [{**_brief(it, base_url, public_url), "reason": it.get("reason", "")} for it in r["recommendations"]]
         return _text({"ok": True, "query": args.get("query", ""), "parsed": r["parsed"], "mode": r["mode"], **service_urls,
                       "recommendations": recs, "suggestion": r["suggestion"]})
+    if name == "search_similar_images":
+        from .vector_memory import clip_available, search_images_by_image, search_images_by_text, similar_items
+        if not clip_available():
+            return _text({"ok": False, "error": "图文向量服务未配置或暂时不可用"})
+        k = max(1, min(int(args.get("limit") or 10), 30))
+        if args.get("image_base64"):
+            import base64
+            raw = str(args["image_base64"])
+            hits = search_images_by_image(base64.b64decode(raw.split(",", 1)[1] if raw.startswith("data:") else raw), k)
+        elif args.get("id"):
+            hits = similar_items(str(args["id"]), k)
+        elif args.get("text"):
+            hits = search_images_by_text(str(args["text"]), k)
+        else:
+            return _text({"ok": False, "error": "请给 text、image_base64 或 id 其中之一"})
+        by_id = {it["id"]: it for it in db.get_items([h["item_id"] for h in hits])}
+        return _text({"ok": True, "items": [{**_brief(by_id[h["item_id"]], base_url, public_url), "similarity": h["similarity"],
+                                             "match_frame": h.get("frame")} for h in hits if h["item_id"] in by_id], **service_urls})
     if name == "list_proposals":
         rows = proposals.list_all(int(args.get("limit") or 20))
         return _text({"ok": True, "count": len(rows), "proposals": [

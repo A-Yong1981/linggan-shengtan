@@ -3,7 +3,9 @@
   python tests/test_v3_pipeline.py
 没装 ffmpeg 时自动用 Pillow 模拟抽帧，其余逻辑照常测试。
 """
+import atexit
 import json
+import shutil
 import os
 import sys
 import tempfile
@@ -49,11 +51,18 @@ def _make_client(app):
 
 def main():
     tmp = Path(tempfile.mkdtemp(prefix="linggan-v3-"))
+    if os.environ.get("LINGGAN_KEEP_TEST_DATA") != "1":
+        atexit.register(shutil.rmtree, str(tmp), True)   # 测试素材用完即删
     os.environ["LINGGAN_DATA_DIR"] = str(tmp / "data")
     os.environ["LINGGAN_CONFIG_FILE"] = str(tmp / "linggan.config.json")
     os.environ["LINGGAN_AUTH_MODE"] = "none"
     os.environ["LINGGAN_MCP_REQUIRE_AUTH"] = "0"
     os.environ["LINGGAN_CREATOR_PASSWORD"] = ""
+    os.environ["LINGGAN_RELAY_CACHE_TTL"] = "0"
+    os.environ["LINGGAN_RELAY_AUTO_TUNNEL"] = "0"
+    os.environ["LINGGAN_RELAY_CONFIG_PATHS"] = ""
+    os.environ["LINGGAN_DDNS_CONFIG_PATH"] = str(tmp / "no_ddns.yaml")
+    os.environ["LINGGAN_PUBLIC_URL"] = ""
     for k in ("GEMINI_API_KEY", "OPENAI_API_KEY", "DEEPSEEK_API_KEY", "DASHSCOPE_API_KEY", "OLLAMA_URL", "MODELSCOPE_API_KEY"):
         os.environ[k] = ""
 
@@ -103,7 +112,15 @@ def main():
 
     # ---------- 3. 上传视频 → 抽 3 帧，视频暂存等智能体；MCP 用 file_path 不删本机文件 ----------
     user_video = tmp / "my_local_video.mp4"
-    user_video.write_bytes(b"\x00\x00\x00\x18ftypmp42fake-video-bytes" * 100)
+    if simulated:
+        user_video.write_bytes(b"\x00\x00\x00\x18ftypmp42fake-video-bytes" * 100)
+    else:
+        import subprocess
+        from app.frames import _find_bin
+        subprocess.run([
+            _find_bin("ffmpeg"), "-y", "-f", "lavfi", "-i", "testsrc=size=320x180:rate=15:duration=3",
+            "-c:v", "libx264", "-pix_fmt", "yuv420p", str(user_video),
+        ], capture_output=True, check=True)
     with open(user_video, "rb") as f:
         r = c.post("/api/items", files={"file": ("shot.mp4", f, "video/mp4")}, data={"note": "门店实拍"})
     up = r.json()
@@ -116,7 +133,7 @@ def main():
     assert c.get(f"/api/temp-video/{one['temp_video_token']}").status_code == 200
     done = _mcp(c, "complete_inspiration", {"id": one["id"], "temp_video_token": one["temp_video_token"],
                                             "source_kind": "real_shot", "title": "门店一镜到底", "theme": "老板带逛店介绍当季水果",
-                                            "prompt": "水果店老板手持镜头一镜到底逛店", "l1": "视频剪辑", "l2": "水果店", "l3": "烟火气探店"})
+                                            "prompt": "水果店老板手持镜头一镜到底逛店", "l1": "实拍剪辑", "l2": "水果店", "l3": "烟火气探店"})
     assert done["ok"] and done["item"]["analysis_status"] == "done"
     assert c.get(f"/api/temp-video/{one['temp_video_token']}").status_code == 404, "回写后临时视频应立即删除"
     print("3. 上传视频抽 3 帧 + 本机文件不删 + 完整视频临时直链用完即删通过")
@@ -134,7 +151,7 @@ def main():
     assert "kling" in req["recreate_prompts"]["targets"] and "jianying" in req["edit_workflows"]["targets"]
     fin = _mcp(c, "complete_inspiration", {
         "id": up["id"], "source_kind": "实拍", "title": "砂糖橘快剪", "theme": "现摘砂糖橘快剪卡点，突出新鲜多汁",
-        "prompt": "砂糖橘剥开特写，汁水飞溅", "l1": "视频剪辑", "l2": "水果店", "l3": "写实",
+        "prompt": "砂糖橘剥开特写，汁水飞溅", "l1": "实拍剪辑", "l2": "水果店", "l3": "写实",
         "keywords": "砂糖橘,现摘,水果店老板", "editing_technique": "快剪卡点", "voice_tone": "热情老板原声",
         "subtitle_style": "大字字幕", "sticker_style": "促销角标",
         "analysis_slots": {"subject": "剥开的砂糖橘", "action": "手指掰开果肉", "scene": "水果店木质台面",
@@ -239,15 +256,92 @@ def main():
     from app.library import align_l1_kind, required_outputs
     assert align_l1_kind({"l1": "电商视觉"})["source_kind"] == "hybrid"
     assert align_l1_kind({"source_kind": "实拍+AI", "l1": "AI创作"})["l1"] == "虚实合成"
+    assert align_l1_kind({"l1": "视频剪辑"}) == {"l1": "实拍剪辑", "source_kind": "real_shot"}
+    assert db.get_item(up["id"])["l1"] == "实拍剪辑"
+    assert any(x["id"] == up["id"] for x in db.list_items({"l1": "视频剪辑"})), "旧一层名筛选应自动映射"
     ro = required_outputs("video", "hybrid")
     assert ro["edit_workflows"]["required"] and ro["l1"] == "虚实合成" and ro.get("segments_required")
     hy = _mcp(c, "lingganshengtan", {"file_path": str(user_video), "analysis_capability": "images"})
     assert hy["ok"] and hy["analysis_mode"] == "three_frames", hy
+    assert "剥肉留骨，跨行业复刻" in (hy["instructions"].get("video_analysis_prompt") or "")
+    assert "{{核心主体}}" in (hy["instructions"].get("video_analysis_prompt") or "")
+    assert "剥离主体，提取可跨行业复刻的 AI 视觉引擎模板" in (hy["instructions"].get("ai_analysis_prompt") or "")
+    assert "{{核心动态/状态}}" in (hy["instructions"].get("ai_analysis_prompt") or "")
+    assert "{{SUBJECT}}" in (hy["instructions"].get("ai_analysis_prompt") or "")
+    # 验证纯 AI 图片入库后给出 ai_analysis_prompt 及 cn/en/negative/ai_production_spec 落盘与复刻渲染
+    from io import BytesIO as _BIO
+    import base64 as _b64
+    _ibuf = _BIO()
+    Image.new("RGB", (240, 240), (220, 120, 30)).save(_ibuf, "PNG")
+    ai_in = _mcp(c, "lingganshengtan", {"content_base64": _b64.b64encode(_ibuf.getvalue()).decode(), "filename": "ai_box.png"})
+    assert ai_in["ok"] and "剥离主体" in (ai_in["instructions"].get("ai_analysis_prompt") or "")
+    ai_done = _mcp(c, "complete_inspiration", {
+        "id": ai_in["id"], "l2": "茶饮烘焙", "l3": "高质感商业风",
+        "cn_prompt_template": "C4D微缩3D粘土风，{{核心主体}}放在{{环境场景}}，呈现{{核心动态/状态}}，主色调{{品牌色调}}",
+        "en_prompt_template": "C4D miniature 3D clay style, {{SUBJECT}} in {{SCENE}}, {{ACTION}}, palette {{COLOR_PALETTE}} --ar 3:4",
+        "negative_prompt": "塑料感皮肤, 畸形手指, 乱码文字, plastic skin, deformed hands",
+        "ai_production_spec": {
+            "art_medium": "C4D+OC微缩3D粘土风",
+            "lighting_and_material": "顶侧柔光箱+柔和轮廓光",
+            "composition_and_ratio": "俯视等距微缩-适合小红书3:4",
+            "recommended_workflow": "文生图直出",
+            "recommended_models": "即梦AI / Midjourney",
+            "text_layout_tip": "顶部1/4留白放Logo与价格",
+        },
+    })
+    assert ai_done["item"]["source_kind"] == "ai_generated" and ai_done["item"]["l1"] == "AI创作"
+    assert "{{SUBJECT}}" in ai_done["item"]["analysis_slots"]["en_prompt_template"]
+    ai_pack = library.build_pack(db.get_item(ai_in["id"]), model="midjourney")
+    assert "{{SUBJECT}}" in ai_pack["recreate"]["text"] and "畸形手指" in ai_pack["recreate"]["negative"]
+    assert ai_pack["recreate"]["ai_production_spec"]["art_medium"] == "C4D+OC微缩3D粘土风"
+    # 验证商业图片专用提示词 + 实拍后期->实拍剪辑映射 + image_commercial_spec 落盘与 PS 排版输出
+    img_in = _mcp(c, "lingganshengtan", {"content_base64": _b64.b64encode(_ibuf.getvalue()).decode(), "filename": "poster.png"})
+    assert "剥离原商品，提取可跨行业复刻的商业视觉与版式模板" in (img_in["instructions"].get("image_analysis_prompt") or "")
+    assert "{{核心卖点道具}}" in (img_in["instructions"].get("image_analysis_prompt") or "")
+    img_done = _mcp(c, "complete_inspiration", {
+        "id": img_in["id"], "l1": "实拍后期", "l2": "餐饮美食", "l3": "烟火气探店",
+        "cn_prompt_template": "商业俯拍，{{核心主体}}放在{{环境场景}}，搭配{{核心卖点道具}}，{{品牌主色调}}，上方1/3纯色留白",
+        "en_prompt_template": "Top-down shot, {{SUBJECT}} in {{SCENE}} with {{PROPS}}, {{COLOR_PALETTE}} --ar 3:4",
+        "negative_prompt": "乱码文字, 水印, 畸形",
+        "image_commercial_spec": {
+            "usage_type": "小红书爆款封面 3:4",
+            "composition_and_focus": "中心大特写+上方留白",
+            "color_and_lighting": "暖橙食欲感+侧逆光",
+            "product_integration_mode": "实拍后期：原图调色精修+平面排版",
+            "text_safe_zone": "顶部1/3纯色留白放主标题与价格角标",
+            "retouch_and_design_steps": "拉高暖色饱和度+无衬线粗体大字",
+            "client_material_needed": "手机俯拍无遮挡原图",
+        },
+    })
+    assert img_done["item"]["source_kind"] == "real_shot" and img_done["item"]["l1"] == "实拍剪辑"
+    img_pack = library.build_pack(db.get_item(img_in["id"]), model="midjourney", tool="photoshop")
+    assert "顶部1/3纯色留白放主标题与价格角标" in img_pack["edit_workflow"]["text"]
+    assert img_pack["recreate"]["image_commercial_spec"]["usage_type"] == "小红书爆款封面 3:4"
     hd = _mcp(c, "complete_inspiration", {"id": hy["id"], "source_kind": "hybrid", "l1": "AI创作", "title": "实拍老板 + AI 果园",
         "prompt": "水果店老板站在 AI 生成的梦幻果园里", "l2": "水果店",
         "analysis_slots": {"segments": [{"start": "00:00", "end": "00:03", "kind": "real", "desc": "老板实拍口播"},
                                         {"start": "00:03", "end": "00:08", "kind": "ai", "desc": "AI 生成金色橙子果园航拍"}]}})
     assert hd["item"]["l1"] == "虚实合成" and hd["item"]["source_kind"] == "hybrid", hd["item"]
+    # 验证 is_hybrid + hook_formula + storyboard_template + hybrid_spec 自动联动
+    hy2 = _mcp(c, "lingganshengtan", {"file_path": str(user_video), "analysis_capability": "images"})
+    hd2 = _mcp(c, "complete_inspiration", {
+        "id": hy2["id"], "is_hybrid": True, "l2": "餐饮美食", "l3": "烟火气探店",
+        "prompt": "第一人称POV，{{核心主体}}在{{环境场景}}中{{核心动态}}，{{人物互动}}",
+        "hook_formula": "{{城市/商圈}}爆火的{{核心主体}}，只要{{核心卖点}}！{{转化钩子}}",
+        "storyboard_template": "【0-3秒 黄金钩子】特写切入【3-10秒 卖点证明】【10-15秒 行动号召】【音效与BGM】保留ASMR环境音",
+        "hybrid_spec": {
+            "ai_intervention_mode": "实拍+AI巨物奇观",
+            "real_shot_checklist": "手机横竖屏实拍{{核心主体}}在{{环境场景}}的开箱特写",
+            "ai_generation_task": "前3秒后景由AI生成金色奇观天幕",
+            "transition_trigger": "手部遮挡转场",
+            "consistency_anchor": "锁死门头招牌与Logo不可重绘",
+            "client_threshold": "中-需手机随手拍短视频",
+        },
+    })
+    assert hd2["item"]["source_kind"] == "hybrid" and hd2["item"]["l1"] == "虚实合成", hd2["item"]
+    assert hd2["item"]["analysis_slots"]["hook_formula"] and hd2["item"]["analysis_slots"]["hybrid_spec"]["transition_trigger"] == "手部遮挡转场"
+    hp2 = library.build_pack(db.get_item(hy2["id"]), tool="jianying")
+    assert "手部遮挡转场" in hp2["edit_workflow"]["text"] and "15秒通用分镜骨架" in hp2["edit_workflow"]["text"]
     hp = library.build_pack(db.get_item(hy["id"]), tool="jianying")
     assert "虚实合成" in hp["edit_workflow"]["text"] and "抠像" in hp["edit_workflow"]["text"], hp["edit_workflow"]["text"]
     assert "AI 生成金色橙子果园航拍" in hp["recreate"]["text"]
@@ -272,6 +366,18 @@ def main():
     assert tl[0]["name"] == "lingganshengtan" and "灵感圣坛" in tl[0]["description"]
     init = c.post("/mcp", json={"jsonrpc": "2.0", "id": 10, "method": "initialize", "params": {}}).json()["result"]
     assert init["serverInfo"]["title"] == "灵感圣坛" and "帮我分析到灵感圣坛" in init["instructions"]
+    pget = c.post("/mcp", json={"jsonrpc": "2.0", "id": 11, "method": "prompts/get",
+                                "params": {"name": "video_skeleton_prompt", "arguments": {"context_text": "测试门店文案"}}}).json()["result"]
+    assert "剥肉留骨，跨行业复刻" in pget["messages"][0]["content"]["text"] and "测试门店文案" in pget["messages"][0]["content"]["text"]
+    assert "{{核心主体}}" in pget["messages"][0]["content"]["text"]
+    pget_ai = c.post("/mcp", json={"jsonrpc": "2.0", "id": 12, "method": "prompts/get",
+                                   "params": {"name": "ai_skeleton_prompt", "arguments": {"context_text": "盲盒手办"}}}).json()["result"]
+    assert "剥离主体，提取可跨行业复刻的 AI 视觉引擎模板" in pget_ai["messages"][0]["content"]["text"]
+    assert "{{SUBJECT}}" in pget_ai["messages"][0]["content"]["text"] and "盲盒手办" in pget_ai["messages"][0]["content"]["text"]
+    pget_img = c.post("/mcp", json={"jsonrpc": "2.0", "id": 13, "method": "prompts/get",
+                                    "params": {"name": "image_skeleton_prompt", "arguments": {"context_text": "奶茶主图"}}}).json()["result"]
+    assert "剥离原商品，提取可跨行业复刻的商业视觉与版式模板" in pget_img["messages"][0]["content"]["text"]
+    assert "{{PROPS}}" in pget_img["messages"][0]["content"]["text"] and "奶茶主图" in pget_img["messages"][0]["content"]["text"]
     print("10. 虚实合成分类 + 一层自动对齐 + 电商视觉迁移通过")
     print("11. 灵感圣坛激活词 + 总入口（对话上传 / 处理队列）通过")
     print("全部通过" + ("（本机未检测到 ffmpeg，抽帧为模拟）" if simulated else ""))

@@ -1,6 +1,6 @@
 {
   "id": "runway",
-  "name": "Runway（Gen 系列）",
+  "name": "Runway（Gen-4 系列）",
   "media": "video",
   "lang": "en",
   "max_chars": 500,
@@ -22,20 +22,22 @@
   ],
   "negative": {
     "supported": false,
-    "note": "不要写否定句（如 no clouds），只描述想要的画面"
+    "note": "官方要求仅用正向表述，不要写否定句（如 no clouds / no blur）"
   },
   "params": {
     "aspect_ratios": [
       "16:9",
       "9:16",
-      "1:1"
+      "1:1",
+      "4:3",
+      "3:4",
+      "21:9"
     ],
-    "duration": "5s / 10s",
-    "syntax": "界面设置时长与比例"
+    "duration": "5s / 10s（Gen-4.5 支持 2–10s）",
+    "syntax": "比例与时长在界面或 API 参数 setting 栏指定，正文不写参数"
   },
   "tips": [
-    "英文；镜头运动写在最前",
-    "避免否定描述",
-    "图生视频时只写运动"
+    "英文；采用 [Subject/Action] -> [Context] -> [Camera] 或镜头前置结构",
+    "避免否定词；图生视频只描述目标运动与运镜"
   ]
 }

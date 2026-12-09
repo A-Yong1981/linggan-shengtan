@@ -14,6 +14,8 @@ import tempfile
 from pathlib import Path
 from urllib.parse import urlparse
 
+import threading
+
 import requests
 
 from .settings import load_settings, redact_settings, save_settings
@@ -39,6 +41,21 @@ DEFAULT_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 )
+
+
+_TRACE = threading.local()
+
+
+def _note(msg: str) -> None:
+    """记录本次解析某一步失败的具体原因，最终汇总到素材的 analysis_error，方便排查。"""
+    lst = getattr(_TRACE, "notes", None)
+    if lst is not None:
+        lst.append(str(msg)[:240])
+
+
+def _http_get(url: str, **kw):
+    """单独包一层，测试里可替换。"""
+    return requests.get(url, **kw)
 
 
 def extract_clean_url(raw_text: str) -> str:
@@ -217,9 +234,16 @@ def _try_cobalt(url: str) -> dict | None:
             )
             if r.status_code in (404, 405):
                 continue
-            if r.status_code != 200:
+            try:
+                d = r.json()
+            except Exception:
+                d = {}
+            if r.status_code != 200 or d.get("status") == "error":
+                err = d.get("error") if isinstance(d.get("error"), (dict, str)) else ""
+                code = err.get("code") if isinstance(err, dict) else (err or d.get("text") or "")
+                _note(f"Cobalt 返回 HTTP {r.status_code} {code}".strip()
+                      + ("（Cobalt 不支持该平台，抖音不在 Cobalt 支持列表里）" if "unsupported" in str(code) else ""))
                 continue
-            d = r.json()
             media_url = d.get("url") or ""
             if not media_url and isinstance(d.get("picker"), list) and d["picker"]:
                 media_url = d["picker"][0].get("url", "")
@@ -235,7 +259,8 @@ def _try_cobalt(url: str) -> dict | None:
                     "resolver": "cobalt",
                     "needs_foreign_proxy": is_foreign_url(url),
                 }
-        except Exception:
+        except Exception as e:
+            _note(f"Cobalt 连接失败：{e}")
             continue
     return None
 
@@ -243,6 +268,7 @@ def _try_cobalt(url: str) -> dict | None:
 def _try_tikhub(url: str) -> dict | None:
     key = _resolver_cfg()["tikhub_api_key"]
     if not key:
+        _note("TikHub 未配置 API Key，已跳过")
         return None
     try:
         r = requests.get(
@@ -252,6 +278,7 @@ def _try_tikhub(url: str) -> dict | None:
             timeout=30,
         )
         if r.status_code != 200:
+            _note(f"TikHub 返回 HTTP {r.status_code}")
             return None
         data = (r.json() or {}).get("data") or {}
         video_data = data.get("video_data") or {}
@@ -327,6 +354,9 @@ def _try_ytdlp(url: str) -> dict | None:
     try:
         out = subprocess.run(cmd, capture_output=True, text=True, timeout=45)
         if out.returncode != 0 or not out.stdout.strip():
+            tail = [ln for ln in (out.stderr or "").strip().splitlines() if ln.strip()][-1:] or ["无输出"]
+            hint = "（yt-dlp 的抖音解析需要新鲜 Cookie：在设置里填 yt-dlp Cookies 文件）" if "cookie" in tail[0].lower() else ""
+            _note(f"yt-dlp 失败：{tail[0][:180]}{hint}")
             return None
         info = json.loads(out.stdout)
         media_url = info.get("url") or ""
@@ -351,7 +381,86 @@ def _try_ytdlp(url: str) -> dict | None:
     return None
 
 
+MOBILE_UA = ("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 "
+             "(KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1")
+_DY_ID_RES = (re.compile(r"/(?:video|note|slides)/(\d{8,25})"), re.compile(r"(?:modal_id|aweme_id|item_ids)=(\d{8,25})"))
+
+
+def _douyin_id(url: str) -> str:
+    for rx in _DY_ID_RES:
+        m = rx.search(url or "")
+        if m:
+            return m.group(1)
+    return ""
+
+
+def _try_douyin_share(url: str) -> dict | None:
+    """抖音免密钥解析（实验性）：短链跳转拿作品 ID → 读 iesdouyin 分享页里的 _ROUTER_DATA → 无水印播放地址/封面/文案。
+    抖音页面结构变化或风控时会失败，失败原因写入解析记录。"""
+    host = (urlparse(url).netloc or "").lower()
+    if "douyin" not in host:
+        return None
+    headers = {"User-Agent": MOBILE_UA, "Referer": "https://www.douyin.com/"}
+    vid = _douyin_id(url)
+    try:
+        if not vid:
+            r = _http_get(url, headers=headers, timeout=15, allow_redirects=True, proxies={"http": None, "https": None})
+            vid = _douyin_id(str(getattr(r, "url", "") or "")) or _douyin_id(getattr(r, "text", "") or "")
+        if not vid:
+            _note("抖音内置解析：短链跳转后没拿到作品 ID")
+            return None
+        page = _http_get(f"https://www.iesdouyin.com/share/video/{vid}/", headers=headers, timeout=15,
+                         proxies={"http": None, "https": None})
+        html = getattr(page, "text", "") or ""
+        m = re.search(r"window\._ROUTER_DATA\s*=\s*(\{.*?\})\s*</script>", html, re.S)
+        if not m:
+            _note(f"抖音内置解析：分享页没有 _ROUTER_DATA（HTTP {getattr(page, 'status_code', '?')}，可能触发风控或页面改版）")
+            return None
+        data = json.loads(m.group(1))
+        info = None
+        for v in (data.get("loaderData") or {}).values():
+            if isinstance(v, dict) and isinstance(v.get("videoInfoRes"), dict):
+                lst = v["videoInfoRes"].get("item_list") or []
+                if lst:
+                    info = lst[0]
+                    break
+        if not info:
+            _note("抖音内置解析：作品信息为空（作品可能已删除、私密或需要登录）")
+            return None
+        video = info.get("video") or {}
+        urls = ((video.get("play_addr") or {}).get("url_list") or [])
+        media_url = urls[0].replace("playwm", "play") if urls else ""
+        images = info.get("images") or []
+        if not media_url and images:
+            media_url = ((images[0] or {}).get("url_list") or [""])[0]
+        cover = ((video.get("cover") or {}).get("url_list") or [""])[0] or \
+            ((video.get("origin_cover") or {}).get("url_list") or [""])[0]
+        desc = str(info.get("desc") or "").strip()
+        if not media_url and not cover:
+            _note("抖音内置解析：没找到播放地址和封面")
+            return None
+        return {"media_url": media_url, "cover_url": cover, "title": desc[:60], "caption": desc[:500],
+                "author": (info.get("author") or {}).get("nickname", ""), "platform": "douyin",
+                "headers": headers, "resolver": "douyin-share", "needs_foreign_proxy": False,
+                "image_count": len(images)}
+    except Exception as e:
+        _note(f"抖音内置解析异常：{e}")
+        return None
+
+
 def resolve_url(raw_url: str) -> dict:
+    """按平台依次尝试各解析器；每一步失败原因记在 resolver_trace，下载失败时一并写进素材的 analysis_error。"""
+    _TRACE.notes = []
+    try:
+        res = _resolve(raw_url)
+    finally:
+        notes = list(getattr(_TRACE, "notes", []) or [])
+        _TRACE.notes = None
+    res["resolver_trace"] = notes
+    return res
+
+
+def _resolve(raw_url: str) -> dict:
     clean_url = extract_clean_url(raw_url)
     parsed = urlparse(clean_url)
     host = (parsed.netloc or "").lower()
@@ -373,10 +482,13 @@ def resolve_url(raw_url: str) -> dict:
         return base
 
     if any(p in host for p in SHORT_PLATFORMS):
-        for fn in (_try_tikhub, _try_cobalt, _try_ytdlp):
+        chain = (_try_tikhub, _try_douyin_share, _try_cobalt, _try_ytdlp) if "douyin" in host else \
+            (_try_tikhub, _try_cobalt, _try_ytdlp)
+        for fn in chain:
             res = fn(clean_url)
             if res:
                 return {**base, **res, "source_url": clean_url}
+        _note("所有解析器都失败，只能按原链接直接下载（通常拿到的是网页而不是视频）")
         return base
 
     if any(p in host for p in YTDLP_PLATFORMS):
@@ -384,6 +496,7 @@ def resolve_url(raw_url: str) -> dict:
             res = fn(clean_url)
             if res:
                 return {**base, **res, "source_url": clean_url}
+        _note("yt-dlp 与 Cobalt 都没解析出媒体地址")
         return base
 
     res = _try_ytdlp(clean_url)

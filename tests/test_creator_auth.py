@@ -45,7 +45,7 @@ def main():
     img = tmp_dir / "banana.jpg"
     Image.new("RGB", (320, 240), (240, 220, 80)).save(img, "JPEG")
     it = ingest_file(img, filename="banana.jpg", meta={
-        "title": "水果保鲜实测", "l1": "视频剪辑", "l2": "水果店", "l3": "写实",
+        "title": "水果保鲜实测", "l1": "实拍剪辑", "l2": "水果店", "l3": "写实",
         "prompt": "对比不同保鲜膜下香蕉发黑速度", "keywords": "香蕉发黑,水果保鲜,对比实验",
         "tags": "避坑,生活常识",
     })
@@ -113,18 +113,29 @@ def main():
         otp_code = auth.totp(setup_info["secret"])
         assert auth.confirm_setup(otp_code) is True
 
+        # 客户展厅不需要 OTP：匿名可浏览（脱敏），但创作者接口仍拦截，且只有密码没有 OTP 也进不去
         anon = requests.Session()
-        assert anon.get(f"{base}/api/items", timeout=5).status_code == 401
-        assert anon.get(f"{base}/api/creator/status", timeout=5).status_code == 401
+        r_anon = anon.get(f"{base}/api/items", timeout=5)
+        assert r_anon.status_code == 200 and "prompt" not in (r_anon.json()["items"] or [{}])[0], r_anon.text
+        st_anon = anon.get(f"{base}/api/creator/status", timeout=5).json()
+        assert st_anon["otp_mode"] and st_anon["otp_bound"] and not st_anon["otp_authed"] and not st_anon["unlocked"], st_anon
+        r_ai = anon.get(f"{base}/api/ai-config", timeout=5)
+        assert r_ai.status_code == 401 and r_ai.json()["otp_required"] is True, r_ai.text
+        r_pw = anon.post(f"{base}/api/creator/unlock", json={"password": "newpass999"}, timeout=5)
+        assert r_pw.status_code == 401 and r_pw.json()["otp_required"] is True, r_pw.text
+        # 已解锁的创作者密码会话，在 OTP 开启后也必须补 OTP
+        assert creator_sess.get(f"{base}/api/ai-config", timeout=5).status_code == 401
+        assert anon.post(f"{base}/api/auth/setup", timeout=5).status_code == 401   # 已绑定，换绑要先登录
 
         otp_only = requests.Session()
         assert otp_only.post(f"{base}/api/auth/login", json={"code": auth.totp(setup_info["secret"])}, timeout=5).status_code == 200
-        # 过了 OTP 后可以看客户展厅，但进创作者仍需二次密码
-        assert otp_only.get(f"{base}/api/items", timeout=5).status_code == 200
-        assert otp_only.get(f"{base}/api/ai-config", timeout=5).status_code == 401
-        assert otp_only.post(f"{base}/api/creator/unlock", json={"password": "newpass999"}, timeout=5).status_code == 200
+        # 开了 OTP：过了 OTP 直接进创作者，不再要创作者密码
+        st_otp = otp_only.get(f"{base}/api/creator/status", timeout=5).json()
+        assert st_otp["unlocked"] and st_otp["otp_replaces_password"] and not st_otp["require_setup"], st_otp
         assert otp_only.get(f"{base}/api/ai-config", timeout=5).status_code == 200
-        print("3. Docker OTP 全站门禁 + 创作者二次密码验证通过")
+        assert otp_only.post(f"{base}/api/creator/unlock", json={}, timeout=5).status_code == 200
+        assert otp_only.post(f"{base}/api/creator/setup", json={"password": "xxxx"}, timeout=5).status_code == 400
+        print("3. 客户展厅免 OTP 直接打开 + 开了 OTP 只验 OTP（免创作者密码）通过")
 
         # 7. 默认 /mcp Bearer 守门 + MCP 连接状态与操作日志验证
         r_unauth = requests.post(f"{base}/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}, timeout=5)
@@ -174,6 +185,16 @@ def main():
         assert r_res["ok"] and r_res["rebuilt"] >= 1
         assert len(db.list_items({"q": "香蕉发黑"})) >= 1
         print("5. 系统配置备份导出与还原重建索引验证通过")
+
+        # 9. 退出创作者：OTP 会话与创作者密码会话一起作废
+        os.environ["LINGGAN_AUTH_MODE"] = "otp"
+        assert otp_only.get(f"{base}/api/ai-config", timeout=5).status_code == 200
+        assert otp_only.post(f"{base}/api/creator/lock", timeout=5).status_code == 200
+        r_after = otp_only.get(f"{base}/api/ai-config", timeout=5)
+        assert r_after.status_code == 401 and r_after.json()["otp_required"] is True, r_after.text
+        assert otp_only.get(f"{base}/api/items", timeout=5).status_code == 200
+        os.environ["LINGGAN_AUTH_MODE"] = "none"
+        print("6. 退出创作者后 OTP 会话失效、客户展厅仍可直接打开 通过")
     finally:
         server.should_exit = True
         t.join(timeout=3)

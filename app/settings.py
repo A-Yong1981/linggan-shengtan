@@ -41,6 +41,14 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "mcp_auth": {
         "require_auth": True,
         "token": "",
+        "clients": [],   # 多平台专用密钥：[{name, token, created_at}]
+    },
+    "vector": {
+        "text_url": "",                  # 文本向量服务（OpenAI 兼容），如 http://192.168.68.200:18767/v1/embeddings
+        "text_model": "bge-small-zh-v1.5",
+        "clip_url": "",                  # 图文向量服务（Chinese-CLIP），如 http://192.168.68.200:18768
+        "timeout": 10,
+        "image_enabled": True,
     },
     "relay": {
         "active_mode": "auto",  # auto | cloudflare | ddns | none
@@ -147,5 +155,7 @@ def redact_settings(s: dict[str, Any]) -> dict[str, Any]:
         "require_auth": bool(ma.get("require_auth", True)),
         "token_set": bool(mt),
         "token": "******" if mt else "",
+        "clients": [{"name": c.get("name"), "created_at": c.get("created_at"), "token": "******"}
+                    for c in (ma.get("clients") or []) if isinstance(c, dict)],
     }
     return out

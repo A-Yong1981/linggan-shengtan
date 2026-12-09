@@ -21,15 +21,15 @@ DEFAULT_TOOL = {"video": "jianying", "image": "photoshop"}
 
 SOURCE_KIND_LABEL = {"ai_generated": "AI 生成", "real_shot": "实拍", "hybrid": "虚实合成", "": "未判定"}
 
-# 一层分类与素材来源一一对应（AI创作 / 视频剪辑 / 虚实合成）
-KIND_TO_L1 = {"ai_generated": "AI创作", "real_shot": "视频剪辑", "hybrid": "虚实合成"}
+# 一层分类与素材来源一一对应（AI创作 / 实拍剪辑 / 虚实合成）
+KIND_TO_L1 = {"ai_generated": "AI创作", "real_shot": "实拍剪辑", "hybrid": "虚实合成"}
 L1_TO_KIND = {v: k for k, v in KIND_TO_L1.items()}
-L1_LEGACY = {"电商视觉": "虚实合成"}
+L1_LEGACY = {"电商视觉": "虚实合成", "视频剪辑": "实拍剪辑", "实拍后期": "实拍剪辑"}
 
 CLASSIFY_RULE = (
     "素材来源三分类（决定一层分类）：\n"
     "• ai_generated → AI创作：画面主体与场景全部由 AI 生成（文生/图生视频、AI 绘图），没有真实拍摄画面。\n"
-    "• real_shot → 视频剪辑：全部是真实拍摄的画面；只用 AI 做后期辅助（AI 配音、自动字幕、调色、去水印、补帧、超分）仍算实拍。\n"
+    "• real_shot → 实拍剪辑：全部是真实拍摄的画面（视频或图片）；只用 AI 做后期辅助（AI 配音、自动字幕、调色、去水印、补帧、超分）仍算实拍。\n"
     "• hybrid → 虚实合成：真实拍摄画面和 AI 生成画面同时出现，例如实拍人物/产品 + AI 生成背景或场景、实拍片段与 AI 生成镜头穿插、"
     "AI 换脸/AI 角色/AI 特效叠加在实拍上、AI 扩图或生成式填充改动了画面主体。\n"
     "判断要点：只要“AI 生成的画面内容”和“真实拍摄的画面内容”同时存在就是 hybrid，与占比无关；拿不准时按 hybrid 处理，并在 analysis_error 写明理由。\n"
@@ -60,7 +60,7 @@ _KIND_ALIASES = {
     "拍摄": "real_shot", "真实": "real_shot", "photo": "real_shot", "footage": "real_shot",
     "hybrid": "hybrid", "mixed": "hybrid", "composite": "hybrid", "混合": "hybrid", "合成": "hybrid",
     "虚实合成": "hybrid", "双料": "hybrid", "ai+实拍": "hybrid", "实拍+ai": "hybrid", "ai合成": "hybrid",
-    "ai创作": "ai_generated", "视频剪辑": "real_shot", "电商视觉": "hybrid",
+    "ai创作": "ai_generated", "实拍剪辑": "real_shot", "实拍后期": "real_shot", "视频剪辑": "real_shot", "电商视觉": "hybrid",
 }
 
 
@@ -234,23 +234,38 @@ def render_recreate_prompt(item: dict, model_key: str, requirement: str = "", fi
     lang = "en" if m.get("lang") == "en" else "zh"
     stored = (item.get("recreate_prompts") or {}).get(m["id"])
     stored_text = stored.get("text") if isinstance(stored, dict) else (stored or "")
+    sl_raw = item.get("analysis_slots") if isinstance(item.get("analysis_slots"), dict) else {}
     neg = (m.get("negative") or {}).get("default", "") if (m.get("negative") or {}).get("supported") else ""
+    if (m.get("negative") or {}).get("supported") and sl_raw.get("negative_prompt"):
+        neg = f"{sl_raw['negative_prompt']}" + (f", {neg}" if neg else "")
     if isinstance(stored, dict) and stored.get("negative"):
         neg = stored["negative"]
     client = _client_line(requirement, files, lang)
+    ais = sl_raw.get("ai_production_spec") if isinstance(sl_raw.get("ai_production_spec"), dict) else {}
+    ics = sl_raw.get("image_commercial_spec") if isinstance(sl_raw.get("image_commercial_spec"), dict) else {}
     if stored_text:
         text = stored_text + ((" " if lang == "en" else "") + client if client else "")
-        return {"model": m["id"], "model_name": m["name"], "text": text.strip(), "negative": neg,
-                "params": m.get("params"), "source": "agent", "lang": m.get("lang")}
+        out = {"model": m["id"], "model_name": m["name"], "text": text.strip(), "negative": neg,
+               "params": m.get("params"), "source": "agent", "lang": m.get("lang")}
+        if ais:
+            out["ai_production_spec"] = ais
+        if ics:
+            out["image_commercial_spec"] = ics
+        return out
     sl = _slots(item, lang)
-    text = _fill(m.get("template") or "", sl) or (item.get("prompt") or "")
-    text = re.sub(r"(，|,|\.|。)\s*(?=(，|,|\.|。))", "", text)
-    text = re.sub(r"[：:]\s*[。.]", "。", text).strip(" ，,")
-    base = (item.get("prompt") or "").strip()
-    if base and lang != "en" and base not in text:
-        text = f"{text} 参考画面：{base}"
+    if lang == "en" and sl_raw.get("en_prompt_template"):
+        text = str(sl_raw["en_prompt_template"]).strip()
+    elif lang == "zh" and sl_raw.get("cn_prompt_template"):
+        text = str(sl_raw["cn_prompt_template"]).strip()
+    else:
+        text = _fill(m.get("template") or "", sl) or (item.get("prompt") or "")
+        text = re.sub(r"(，|,|\.|。)\s*(?=(，|,|\.|。))", "", text)
+        text = re.sub(r"[：:]\s*[。.]", "。", text).strip(" ，,")
+        base = (item.get("prompt") or "").strip()
+        if base and lang != "en" and base not in text:
+            text = f"{text} 参考画面：{base}"
     note = ""
-    if lang == "en" and not isinstance((item.get("analysis_slots") or {}).get("en"), dict):
+    if lang == "en" and not (sl_raw.get("en_prompt_template") or isinstance(sl_raw.get("en"), dict)):
         note = "该模型建议英文提示词：当前为中文要素填充，请让智能体按 get_prompt_guide 生成英文版。"
     if normalize_source_kind(item.get("source_kind")) == "hybrid":
         ai_parts = [str(sg.get("desc") or "") for sg in (_segments(item)) if sg.get("kind") == "ai" and sg.get("desc")]
@@ -259,10 +274,30 @@ def render_recreate_prompt(item: dict, model_key: str, requirement: str = "", fi
         note = (note + " " if note else "") + "虚实合成素材：此提示词只用于生成 AI 部分，实拍部分按剪辑工作流合成。"
     if client:
         text = f"{text} {client}"
+    if ais:
+        extra_note = "；".join(x for x in (
+            f"推荐链路：{ais.get('recommended_workflow')}" if ais.get("recommended_workflow") else "",
+            f"排版留白：{ais.get('text_layout_tip')}" if ais.get("text_layout_tip") else "",
+        ) if x)
+        if extra_note:
+            note = (note + " " if note else "") + extra_note
+    if ics:
+        extra_img = "；".join(x for x in (
+            f"用途画幅：{ics.get('usage_type')}" if ics.get("usage_type") else "",
+            f"留白安全区：{ics.get('text_safe_zone')}" if ics.get("text_safe_zone") else "",
+            f"客户素材：{ics.get('client_material_needed')}" if ics.get("client_material_needed") else "",
+        ) if x)
+        if extra_img:
+            note = (note + " " if note else "") + extra_img
     if len(text) > int(m.get("max_chars") or 2000):
         text = text[: int(m["max_chars"])]
-    return {"model": m["id"], "model_name": m["name"], "text": text.strip(), "negative": neg,
-            "params": m.get("params"), "source": "template", "note": note, "lang": m.get("lang")}
+    out = {"model": m["id"], "model_name": m["name"], "text": text.strip(), "negative": neg,
+           "params": m.get("params"), "source": "template", "note": note, "lang": m.get("lang")}
+    if ais:
+        out["ai_production_spec"] = ais
+    if ics:
+        out["image_commercial_spec"] = ics
+    return out
 
 
 def _segments(item: dict) -> list:
@@ -303,6 +338,12 @@ def render_edit_workflow(item: dict, tool_key: str, requirement: str = "", files
         head.append(f"【客户需求】{requirement}")
     if files:
         head.append("【客户素材】" + "；".join(f"{f}：按需求放入对应镜头/位置" for f in files))
+    sm = t.get("skills_mcp") or {}
+    if isinstance(sm, dict) and (sm.get("preferred") or sm.get("packages")):
+        sm_line = f"【可用 Skills / MCP 操控方式】{sm.get('preferred') or ''}"
+        if sm.get("packages"):
+            sm_line += f"（推荐：{ '、'.join(sm['packages']) }）"
+        head.append(sm_line)
     if stored_text:
         return {"tool": t["id"], "tool_name": t["name"], "text": "\n".join(head + ["", stored_text]),
                 "source": "agent"}
@@ -342,6 +383,17 @@ def render_edit_workflow(item: dict, tool_key: str, requirement: str = "", files
                   f"【8. 音乐卡点】{ops.get('music', '')}",
                   f"【9. 调色】参考风格：{item.get('l3') or '写实'}。{ops.get('color', '')}",
                   f"【10. 导出】{ops.get('export', '')}"]
+        if isinstance(sl, dict) and sl.get("hook_formula"):
+            lines.append(f"【口播/标题钩子公式】{sl['hook_formula']}")
+        if isinstance(sl, dict) and sl.get("storyboard_template"):
+            lines.append(f"【15秒通用分镜骨架】{sl['storyboard_template']}")
+        hs = sl.get("hybrid_spec") if isinstance(sl, dict) and isinstance(sl.get("hybrid_spec"), dict) else {}
+        if hs:
+            lines += [
+                f"【客户实拍层清单】{hs.get('real_shot_checklist') or '—'}（客户配合门槛：{hs.get('client_threshold') or '—'}）",
+                f"【AI 加工层与切换】介入模式：{hs.get('ai_intervention_mode') or '无'}；AI 任务：{hs.get('ai_generation_task') or '无'}；切换机关：{hs.get('transition_trigger') or '无'}",
+                f"【防穿帮约束】{hs.get('consistency_anchor') or '—'}",
+            ]
     else:
         lines += ["", f"【1. 新建画布】{ops.get('project', '')}。比例 {spec['ratio']}，尺寸 {spec['res']}。",
                   f"【2. 置入素材】{ops.get('import', '置入客户素材')}" + (f"：{'、'.join(files)}" if files else ""),
@@ -354,6 +406,15 @@ def render_edit_workflow(item: dict, tool_key: str, requirement: str = "", files
                   f"【7. 文字】{ops.get('text', '')}",
                   f"【8. 装饰】{ops.get('stickers', '')}",
                   f"【9. 导出】{ops.get('export', '')}"]
+        ics = sl.get("image_commercial_spec") if isinstance(sl, dict) and isinstance(sl.get("image_commercial_spec"), dict) else {}
+        if ics:
+            lines += [
+                f"【商业用途与构图】{ics.get('usage_type') or '—'} ｜ {ics.get('composition_and_focus') or '—'}",
+                f"【配色与布光】{ics.get('color_and_lighting') or '—'} ｜ 工艺：{ics.get('product_integration_mode') or '—'}",
+                f"【文字安全区与排版】{ics.get('text_safe_zone') or '—'}",
+                f"【精修排版要点】{ics.get('retouch_and_design_steps') or '—'}",
+                f"【客户接单素材要求】{ics.get('client_material_needed') or '—'}",
+            ]
     lines.append("【执行要求】每步完成后截图/汇报；素材缺失或需求不明确时先停下来询问创作者，不要自行编造。")
     if t.get("note"):
         lines.append(f"（模板说明：{t['note']}）")
@@ -371,3 +432,122 @@ def build_pack(item: dict, requirement: str = "", files: list[str] | None = None
     if kind != "ai_generated":
         pack["edit_workflow"] = render_edit_workflow(item, tool or DEFAULT_TOOL[media], requirement, files, platform)
     return pack
+
+
+
+# ---------- 原始提示词保留 + 自动占位符模板化 ----------
+
+# 这些来源的提示词视为“原文”：一字不改保存在 original_prompt，智能体回写不能覆盖，prompt_source 锁定
+ORIGINAL_SOURCES = ("用户提供原文", "原帖原文", "原帖自带提示词", "创作者填写", "客户提供原文")
+PLACEHOLDER_RE = re.compile(r"\{\{[^{}]{1,30}\}\}")
+_PRICE_RE = re.compile(r"(?:[¥￥]\s*\d+(?:\.\d+)?|\d+(?:\.\d+)?\s*(?:元|块钱|块)(?:/\S{1,4})?|\d+(?:\.\d)?\s*折|第[二三四五六七八九十\d]+件半价)")
+_QUOTE_RE = re.compile(r"[“「『\"]([^”」』\"]{1,24})[”」』\"]")
+
+
+def is_original_source(src: str) -> bool:
+    s = str(src or "").strip()
+    return bool(s) and any(s.startswith(x) for x in ORIGINAL_SOURCES)
+
+
+def has_placeholders(text: str) -> bool:
+    return bool(PLACEHOLDER_RE.search(text or ""))
+
+
+def templatize_prompt(text: str, item: dict | None = None) -> tuple[str, list[str]]:
+    """把具体商品、场景、店名、价格、画面文字替换成 {{占位符}}，得到可跨行业复刻的模板（纯规则，不调用 AI）。
+
+    已经带占位符的文本原样返回。返回 (模板文本, 使用到的占位符列表)。
+    """
+    text = str(text or "").strip()
+    if not text:
+        return "", []
+    if has_placeholders(text):
+        return text, list(dict.fromkeys(PLACEHOLDER_RE.findall(text)))
+    item = item or {}
+    sl = item.get("analysis_slots") if isinstance(item.get("analysis_slots"), dict) else {}
+    pairs: list[tuple[str, str]] = []
+
+    def add(val, ph):
+        for v in (val if isinstance(val, (list, tuple)) else [val]):
+            v = str(v or "").strip(" ，,。.")
+            if 2 <= len(v) <= 30:
+                pairs.append((v, ph))
+    add(sl.get("subject"), "{{核心主体}}")
+    add(sl.get("product"), "{{核心主体}}")
+    add(sl.get("scene"), "{{环境场景}}")
+    add(sl.get("action"), "{{核心动态}}")
+    add(sl.get("brand") or item.get("author"), "{{品牌/店名}}")
+    add(sl.get("shop_name"), "{{品牌/店名}}")
+    add(sl.get("selling_point"), "{{核心卖点}}")
+    l2 = str(item.get("l2") or "")
+    if l2 and l2 != "通用":
+        add(l2, "{{店铺类型}}")
+    out = text
+    for val, ph in sorted(pairs, key=lambda x: len(x[0]), reverse=True):
+        if val in out:
+            out = out.replace(val, ph)
+    out = _PRICE_RE.sub("{{价格/优惠}}", out)
+    out = _QUOTE_RE.sub("“{{画面文字}}”", out)
+    used = list(dict.fromkeys(PLACEHOLDER_RE.findall(out)))
+    if not used:
+        # 没有可识别的具体元素：在开头挂一个主体占位，提示复刻时替换主体
+        out = f"{{{{核心主体}}}}，{out}"
+        used = ["{{核心主体}}"]
+    return out, used
+
+
+def apply_prompt_rules(item: dict, data: dict, actor: str = "agent") -> dict:
+    """统一处理 prompt / original_prompt / prompt_source / cn_prompt_template：
+
+    1. 原文保留：original_prompt 一旦有值，智能体回写不能修改；智能体写的 prompt 存到 analysis_slots.agent_prompt，
+       展示用的 prompt 仍是原文。只有创作者（actor='creator'）能改原文。
+    2. prompt_source 不被覆盖：已有来源时，智能体回写不改它；prompt 为空时才由本次写入者设定。
+    3. 自动模板化：没有智能体给的 cn_prompt_template 时，用原文（没有原文就用 prompt）按规则生成带 {{占位符}} 的模板，
+       标记 cn_prompt_template_source='auto'；后续有了更多结构化要素会重新生成；智能体/创作者给的模板不被自动覆盖。
+    """
+    data = data or {}
+    slots = dict(item.get("analysis_slots") or {}) if isinstance(item.get("analysis_slots"), dict) else {}
+    orig = str(item.get("original_prompt") or "").strip()
+    new_orig = str(data.get("original_prompt") or "").strip()
+    if new_orig and (not orig or actor == "creator"):
+        orig = new_orig
+        item["original_prompt"] = orig
+        item["prompt"] = orig
+        src = str(data.get("prompt_source") or "").strip()
+        item["prompt_source"] = src if is_original_source(src) else ("原帖原文" if actor == "agent" else "创作者填写")
+    new_prompt = str(data.get("prompt") or "").strip() if "prompt" in data and data.get("prompt") is not None else None
+    if new_prompt is not None:
+        if orig and actor != "creator":
+            if new_prompt and new_prompt != orig:
+                slots["agent_prompt"] = new_prompt
+            item["prompt"] = orig
+        else:
+            had_prompt = bool(str(item.get("prompt") or "").strip())
+            item["prompt"] = new_prompt
+            if actor == "creator" and data.get("prompt_source"):
+                item["prompt_source"] = str(data["prompt_source"])
+            elif not had_prompt or not item.get("prompt_source"):
+                item["prompt_source"] = str(data.get("prompt_source") or ("智能体拆解" if actor == "agent" else "创作者填写"))
+    elif orig and not item.get("prompt"):
+        item["prompt"] = orig
+    if orig and not is_original_source(item.get("prompt_source")):
+        item["prompt_source"] = "原帖原文"
+    if not item.get("prompt") and slots.get("cn_prompt_template"):
+        item["prompt"] = slots["cn_prompt_template"]
+        if not item.get("prompt_source"):
+            item["prompt_source"] = "智能体模板"
+    # 模板
+    if data.get("cn_prompt_template"):
+        slots["cn_prompt_template_source"] = "agent" if actor == "agent" else "creator"
+    if slots.get("cn_prompt_template") and slots.get("cn_prompt_template_source") not in ("auto", None, ""):
+        pass
+    else:
+        base = orig or str(item.get("prompt") or "").strip()
+        if base:
+            tpl, used = templatize_prompt(base, {**item, "analysis_slots": slots})
+            slots["cn_prompt_template"] = tpl
+            slots["cn_prompt_template_source"] = "auto"
+            slots["template_placeholders"] = used
+    if slots:
+        item["analysis_slots"] = slots
+    return item

@@ -131,7 +131,7 @@ def main():
                                  data={"note": "给水果店拍宣传图参考"}, timeout=10)
         assert r_up.status_code == 200, r_up.text
         up_item = r_up.json()
-        assert up_item["l2"] == "水果店", up_item
+        assert up_item["analysis_status"] == "ready" and up_item["user_note"] == "给水果店拍宣传图参考", up_item
         assert (data2 / up_item["preview_path"]).is_file(), "未写入自定义数据目录"
 
         # 验证 /files 动态路由命中新目录
@@ -139,16 +139,16 @@ def main():
         r_file = requests.get(f"{base}/files/{rel_sub}", timeout=5)
         assert r_file.status_code == 200 and len(r_file.content) > 100
 
-        # 验证智能体调用 update_inspiration 补充字段
+        # 验证智能体调用 update_inspiration 补充字段（v3 由 MCP 智能体完成分类与提示词）
         r_upd = requests.post(f"{base}/mcp", json={
             "jsonrpc": "2.0", "id": 3, "method": "tools/call",
             "params": {"name": "update_inspiration", "arguments": {
-                "id": up_item["id"], "l3": "高质感商业风", "prompt": "新鲜水果店特写",
+                "id": up_item["id"], "l2": "水果店", "l3": "高质感商业风", "prompt": "新鲜水果店特写",
             }},
         }, timeout=5)
         upd_payload = json.loads(r_upd.json()["result"]["content"][0]["text"])
-        assert upd_payload["item"]["l3"] == "高质感商业风" and upd_payload["item"]["prompt"] == "新鲜水果店特写"
-        print("4. 自定义数据目录切换 + 简单丢灵感自动归类 + 智能体补充通过")
+        assert upd_payload["item"]["l2"] == "水果店" and upd_payload["item"]["l3"] == "高质感商业风" and upd_payload["item"]["prompt"] == "新鲜水果店特写"
+        print("4. 自定义数据目录切换 + 丢灵感队列入库 + 智能体补充通过")
 
         # 3d. 验证客户意向确认单不包含任何价格/预算字样
         r_prop = requests.post(f"{base}/api/proposals", json={

@@ -1,6 +1,6 @@
 {
   "id": "pika",
-  "name": "Pika",
+  "name": "Pika（2.2）",
   "media": "video",
   "lang": "en",
   "max_chars": 400,
@@ -22,19 +22,21 @@
   ],
   "negative": {
     "supported": true,
-    "default": "blurry, distorted, low quality, watermark"
+    "default": "morphing, erratic motion, blurry, distorted limbs, text, watermark",
+    "syntax": "命令行/兼容界面可用 -neg 词1, 词2；Web 新版也可直接在负向栏填写"
   },
   "params": {
     "aspect_ratios": [
       "16:9",
       "9:16",
-      "1:1"
+      "1:1",
+      "4:5"
     ],
-    "duration": "按界面选项",
-    "syntax": "参数（比例/运镜强度/负向）在界面设置"
+    "duration": "5s / 10s（按界面模式）",
+    "syntax": "支持末尾附带 -ar 比例（如 -ar 9:16）与 -neg 负向；或在 Web 界面面板选择"
   },
   "tips": [
-    "英文短句",
-    "运镜一次只写一种"
+    "英文短句，描述清楚动作主体",
+    "运镜一次只写一种，避免多个矛盾相机运动"
   ]
 }

@@ -41,7 +41,7 @@ def main():
                     "-c:v", "libx264", "-pix_fmt", "yuv420p", str(vid)],
                    capture_output=True, check=True)
     vitem = ingest_file(vid, filename="test.mp4", meta={
-        "title": "测试水果视频", "l1": "视频剪辑", "l2": "水果店", "l3": "写实",
+        "title": "测试水果视频", "l1": "实拍剪辑", "l2": "水果店", "l3": "写实",
         "prompt": "水果店视频测试提示词", "keywords": "水果店,视频",
         "editing_technique": "快剪卡点", "voice_tone": "温柔女声",
         "subtitle_style": "大字字幕", "sticker_style": "可爱贴纸",

@@ -43,6 +43,9 @@ def _startup():
     ensure_dirs()
     db.init_db()
     start_background_purger()
+    import threading as _th
+    from .vector_memory import ensure_backend_consistency
+    _th.Thread(target=ensure_backend_consistency, daemon=True, name="linggan-vec-check").start()
 
 
 _RATE: dict[str, list[float]] = {}
@@ -108,13 +111,31 @@ def _is_local_request(request: Request) -> bool:
     return host in ("127.0.0.1", "::1", "localhost", "testclient") or host.startswith("127.")
 
 
+def _otp_active() -> bool:
+    """Docker OTP 模式且已绑定：OTP 就是进入创作者工作台的唯一验证（客户展厅不需要）。"""
+    return auth.auth_mode() == "otp" and auth.is_bound()
+
+
+def _otp_ok(request: Request) -> bool:
+    return (not _otp_active()) or auth.check_token(_token_of(request))
+
+
 def _creator_authed(request: Request) -> bool:
     if _agent_token_valid(request):
         return True
+    # 开了 OTP（已绑定）：只验 OTP，不再要创作者密码（两道太麻烦）
+    if _otp_active():
+        return auth.check_token(_token_of(request))
+    # 没开 OTP（本地 EXE / 本地 Python），或 OTP 还没绑定：走创作者密码
     if not auth.is_creator_password_set():
         # 没设创作者密码时：只有本机直连视为创作者（外网访问一律按客户处理）
         return _is_local_request(request)
     return auth.check_creator_token(_creator_token_of(request))
+
+
+def _can_first_bind_otp(request: Request) -> bool:
+    """首次绑定 OTP：本机直连 / 智能体令牌 / 已用创作者密码解锁。外网客户不能抢先绑定（NAS 上请用部署脚本绑定）。"""
+    return _is_local_request(request) or _agent_token_valid(request) or _creator_authed(request)
 
 
 def _is_creator_view(request: Request) -> bool:
@@ -129,7 +150,8 @@ def _is_creator_only_request(request: Request) -> bool:
     m = request.method.upper()
     if p.startswith(("/api/relay", "/api/storage", "/api/ai-config", "/api/resolver-config",
                      "/api/autostart", "/api/admin/", "/api/temp-video", "/api/tasks", "/api/library",
-                     "/api/memory", "/api/mcp-status", "/api/mcp-auth", "/api/config/")):
+                     "/api/memory", "/api/mcp-status", "/api/mcp-auth", "/api/mcp-clients", "/api/vector-config",
+                     "/api/config/")):
         return True
     if p.startswith("/api/proposals") and (m != "POST" or p != "/api/proposals"):
         return True
@@ -138,7 +160,7 @@ def _is_creator_only_request(request: Request) -> bool:
     return False
 
 
-_CLIENT_HIDDEN = ("prompt", "prompt_source", "creation_mode", "ai_model", "edit_tool", "edit_workflow", "rel_path",
+_CLIENT_HIDDEN = ("prompt", "prompt_source", "original_prompt", "creation_mode", "ai_model", "edit_tool", "edit_workflow", "rel_path",
                   "abs_path", "original_path", "original_url", "recreate_prompts", "edit_workflows", "analysis_slots",
                   "prompt_ratings", "user_note", "analysis_status", "analysis_mode", "analysis_error",
                   "editing_technique", "voice_tone", "subtitle_style", "sticker_style", "author", "updated_at")
@@ -181,15 +203,10 @@ def _with_urls(item: dict, relay: dict) -> dict:
 
 @app.middleware("http")
 async def _otp_guard(request: Request, call_next):
+    # 客户展厅（脱敏的浏览 / 搜索 / 以图搜图 / 意向单 / 3 帧图片）无需 OTP，直接打开；
+    # OTP 只在进入创作者工作台时校验（见 _creator_authed）。
     p = request.url.path
-    if auth.auth_mode() == "otp" and auth.is_bound():
-        if p.startswith("/api/") and not p.startswith("/api/auth/") and p != "/health":
-            if not auth.check_token(_token_of(request)):
-                return JSONResponse({"ok": False, "error": "请先用 OTP 登录"}, status_code=401)
-        if p.startswith("/files/"):
-            if not auth.check_token(_token_of(request)):
-                return JSONResponse({"ok": False, "error": "请先用 OTP 登录"}, status_code=401)
-    if p == "/mcp" and (auth.mcp_require_auth() or (auth.auth_mode() == "otp" and auth.is_bound())):
+    if p == "/mcp" and (auth.mcp_require_auth() or _otp_active()):
         tok = _token_of(request)
         if not auth.check_token(tok):
             ip = _client_ip(request)
@@ -206,21 +223,32 @@ async def _otp_guard(request: Request, call_next):
                 status_code=401,
             )
     if _is_creator_only_request(request) and not _creator_authed(request):
-        return JSONResponse({"ok": False, "creator_locked": True, "error": "请先验证创作者工作台密码"}, status_code=401)
+        need_otp = _otp_active()
+        return JSONResponse({"ok": False, "creator_locked": True, "otp_required": need_otp,
+                             "error": "请先完成 OTP 验证" if need_otp else "请先验证创作者工作台密码"}, status_code=401)
     return await call_next(request)
 
 
 @app.get("/api/creator/status")
 def creator_status(request: Request):
     pset = auth.is_creator_password_set()
-    unlocked = _creator_authed(request) if pset else False
-    return {"ok": True, "password_set": pset, "unlocked": unlocked, "require_setup": not pset,
+    otp_mode = auth.auth_mode() == "otp"
+    otp_on = _otp_active()
+    unlocked = _creator_authed(request) if (pset or otp_on) else False
+    return {"ok": True, "password_set": pset, "unlocked": unlocked,
+            "require_setup": (not pset) and not otp_on,
+            "otp_mode": otp_mode, "otp_bound": otp_on,
+            "otp_authed": (auth.check_token(_token_of(request)) if otp_on else (not otp_mode)),
+            "otp_replaces_password": otp_on,
+            "can_bind_otp": otp_mode and not otp_on and _can_first_bind_otp(request),
             "can_setup": (not pset) and (_is_local_request(request) or _agent_token_valid(request)
-                                         or (auth.auth_mode() == "otp" and auth.check_token(_token_of(request))))}
+                                         or (otp_on and auth.check_token(_token_of(request))))}
 
 
 @app.post("/api/creator/setup")
 async def creator_setup(request: Request):
+    if _otp_active():
+        return JSONResponse({"ok": False, "otp_required": True, "error": "已开启 OTP，用 OTP 验证即可，不需要创作者密码"}, status_code=400)
     if auth.is_creator_password_set():
         return JSONResponse({"ok": False, "error": "已设置过密码，请先解锁后再在设置中修改"}, status_code=401)
     otp_ok = auth.auth_mode() == "otp" and auth.check_token(_token_of(request))
@@ -238,6 +266,11 @@ async def creator_setup(request: Request):
 
 @app.post("/api/creator/unlock")
 async def creator_unlock(request: Request):
+    if _otp_active():
+        # OTP 模式不验密码：有 OTP 会话即已解锁
+        if auth.check_token(_token_of(request)):
+            return {"ok": True, "unlocked": True}
+        return JSONResponse({"ok": False, "otp_required": True, "error": "已开启 OTP，请输入 OTP 验证码"}, status_code=401)
     if not auth.is_creator_password_set():
         return JSONResponse({"ok": False, "require_setup": True, "error": "尚未设置创作者密码，请先设置"}, status_code=400)
     body = await request.json() or {}
@@ -267,9 +300,12 @@ async def creator_change_password(request: Request):
 
 
 @app.post("/api/creator/lock")
-def creator_lock():
+def creator_lock(request: Request):
+    # 退出创作者：创作者密码会话 + OTP 会话一起作废，下次进入工作台重新验证
+    auth.logout(request.cookies.get("linggan_session"))
     resp = JSONResponse({"ok": True, "unlocked": False})
     resp.delete_cookie("linggan_creator")
+    resp.delete_cookie("linggan_session")
     return resp
 
 
@@ -286,6 +322,9 @@ async def auth_setup(request: Request):
         return {"ok": False, "error": "当前是免 OTP 模式（本地 EXE / 本地运行），不用绑定"}
     if auth.is_bound() and not auth.check_token(_token_of(request)):
         return JSONResponse({"ok": False, "error": "换绑请先用旧 OTP 登录"}, status_code=401)
+    # 客户展厅不用登录就能打开，所以首次绑定要限制来源，防止客户抢先绑定
+    if not auth.is_bound() and not _can_first_bind_otp(request):
+        return JSONResponse({"ok": False, "error": "首次绑定 OTP 请在 NAS 部署脚本里完成（NAS一键更新.bat），或先用创作者密码解锁"}, status_code=403)
     return {"ok": True, **auth.start_setup()}
 
 
@@ -464,10 +503,150 @@ def delete_temp_video(token: str):
 
 
 @app.get("/api/mcp-status")
-def mcp_status_get(limit: int = 50):
-    st = mcp_audit.get_mcp_status(limit=limit)
+def mcp_status_get(limit: int = 50, offset: int = 0, status: str = "", q: str = "", agent: str = ""):
+    st = mcp_audit.get_mcp_status(limit=limit, offset=offset, status=status, q=q, agent=agent)
     st["require_auth"] = auth.mcp_require_auth()
     return st
+
+
+# ---------- 多平台智能体接入配置 ----------
+
+def _mcp_client_ctx(request: Request) -> dict:
+    from .mcp_clients import addresses, platforms
+    from .relay import get_local_port
+    relay = _req_relay(request)
+    return {"relay": relay, "addresses": addresses(relay, get_local_port()), "platforms": platforms()}
+
+
+@app.get("/api/mcp-clients")
+def mcp_clients_list(request: Request):
+    ctx = _mcp_client_ctx(request)
+    return {"ok": True, "platforms": ctx["platforms"], "addresses": ctx["addresses"],
+            "require_auth": auth.mcp_require_auth(),
+            "tokens": [{"name": c["name"], "created_at": c.get("created_at", ""), "token": c["token"]} for c in auth.mcp_clients()]}
+
+
+@app.post("/api/mcp-clients/config")
+async def mcp_clients_config(request: Request):
+    from .mcp_clients import build_config, project_root
+    body = await request.json() or {}
+    ctx = _mcp_client_ctx(request)
+    addr = next((a for a in ctx["addresses"] if a["id"] == body.get("address")), None) or \
+        (next((a for a in ctx["addresses"] if a["id"] == "public"), None) or ctx["addresses"][0])
+    token = auth.mcp_token()
+    tname = str(body.get("token_name") or "").strip()
+    if tname:
+        hit = next((c for c in auth.mcp_clients() if c["name"] == tname), None)
+        if hit:
+            token = hit["token"]
+    cfg = build_config(str(body.get("platform") or "generic"), f"{addr['base']}/mcp", token=token,
+                       require_auth=auth.mcp_require_auth(), project_root=project_root())
+    return {"ok": True, **cfg, "address": addr, "token_name": tname or "主密钥"}
+
+
+@app.post("/api/mcp-clients/token")
+async def mcp_clients_token(request: Request):
+    body = await request.json() or {}
+    res = auth.add_mcp_client(str(body.get("name") or ""))
+    return res if res.get("ok") else JSONResponse(res, status_code=400)
+
+
+@app.delete("/api/mcp-clients/token/{name}")
+def mcp_clients_token_delete(name: str):
+    return auth.remove_mcp_client(name)
+
+
+# ---------- 向量模型（文本向量 / 图文向量） ----------
+
+@app.get("/api/vector-config")
+def vector_config_get():
+    from .vector_memory import status
+    return {"ok": True, **status()}
+
+
+@app.post("/api/vector-config")
+async def vector_config_save(request: Request):
+    from .settings import save_settings
+    from .vector_memory import reindex_in_background, status
+    body = await request.json() or {}
+    patch = {}
+    for k in ("text_url", "text_model", "clip_url"):
+        if k in body:
+            patch[k] = str(body.get(k) or "").strip()
+    if "timeout" in body:
+        try:
+            patch["timeout"] = max(2.0, min(float(body["timeout"]), 120.0))
+        except Exception:
+            pass
+    if "image_enabled" in body:
+        patch["image_enabled"] = bool(body["image_enabled"])
+    save_settings({"vector": patch})
+    job = reindex_in_background(images=True) if body.get("reindex", True) else {}
+    return {"ok": True, "reindex": job, **(await run_in_threadpool(status))}
+
+
+@app.post("/api/vector-config/test")
+async def vector_config_test(request: Request):
+    from .vector_memory import test_services
+    body = await request.json() or {}
+    return await run_in_threadpool(test_services, body)
+
+
+def _image_hits_payload(request: Request, hits: list[dict]) -> list[dict]:
+    relay = _req_relay(request)
+    is_creator = _is_creator_view(request)
+    by_id = {it["id"]: it for it in db.get_items([h["item_id"] for h in hits])}
+    out = []
+    for h in hits:
+        it = by_id.get(h["item_id"])
+        if not it or (it.get("analysis_status") or "") in db.PENDING_STATUSES:
+            continue
+        row = _with_urls(it, relay)
+        row = row if is_creator else _sanitize_for_client(row)
+        row["similarity"] = h["similarity"]
+        row["match_frame"] = h.get("frame", "")
+        row["reason"] = f"画面相似度 {h['similarity']:.2f}" + ({"start": "（开头帧）", "middle": "（中间帧）", "end": "（结尾帧）"}.get(h.get("frame"), ""))
+        out.append(row)
+    return out
+
+
+@app.post("/api/image-search")
+async def image_search(request: Request, file: UploadFile | None = File(default=None)):
+    """以图搜图（客户 / 创作者都可用）：上传一张图片，按画面找相似案例。需要配置图文向量服务。"""
+    from .vector_memory import clip_available, search_images_by_image, search_images_by_text
+    if not _is_creator_view(request) and not _rate_ok("image-search", _client_ip(request), 60):
+        return JSONResponse({"ok": False, "error": "搜索太频繁了，请稍后再试"}, status_code=429)
+    if not clip_available():
+        return JSONResponse({"ok": False, "error": "图文向量服务未配置或暂时不可用（创作者可在设置 → 向量模型里配置）"}, status_code=503)
+    text = ""
+    data = b""
+    if file is not None:
+        data = await file.read()
+    elif "application/json" in request.headers.get("content-type", ""):
+        import base64
+        body = await request.json() or {}
+        text = str(body.get("text") or "").strip()[:200]
+        if body.get("image_base64"):
+            raw = str(body["image_base64"])
+            data = base64.b64decode(raw.split(",", 1)[1] if raw.startswith("data:") else raw)
+    if len(data) > 15 * 1024 * 1024:
+        return JSONResponse({"ok": False, "error": "图片太大（上限 15MB）"}, status_code=400)
+    if data:
+        hits = await run_in_threadpool(search_images_by_image, data, 12)
+    elif text:
+        hits = await run_in_threadpool(search_images_by_text, text, 12)
+    else:
+        return JSONResponse({"ok": False, "error": "请上传图片或输入文字"}, status_code=400)
+    return {"ok": True, "mode": "以图搜图" if data else "以文搜图", "recommendations": _image_hits_payload(request, hits)}
+
+
+@app.get("/api/items/{item_id}/similar")
+async def item_similar(item_id: str, request: Request, limit: int = 8):
+    from .vector_memory import clip_available, similar_items
+    if not clip_available():
+        return {"ok": True, "available": False, "items": []}
+    hits = await run_in_threadpool(similar_items, item_id, max(1, min(int(limit or 8), 24)))
+    return {"ok": True, "available": True, "items": _image_hits_payload(request, hits)}
 
 
 @app.delete("/api/mcp-status")
@@ -641,9 +820,8 @@ def memory_status():
 
 @app.post("/api/memory/reindex")
 async def memory_reindex():
-    from .vector_memory import reindex_all
-    n = await run_in_threadpool(reindex_all)
-    return {"ok": True, "indexed": n}
+    from .vector_memory import reindex_in_background
+    return {"ok": True, "reindex": reindex_in_background(images=True)}
 
 
 def _drop_from_payload(url: str, meta: dict, tmp_path: Path | None = None, filename: str = "") -> dict:
@@ -697,6 +875,10 @@ async def create_item(request: Request, file: UploadFile | None = File(default=N
                         tmp_path = Path(tmp.name)
         if not url_val and tmp_path is None:
             return JSONResponse({"ok": False, "error": "请粘贴链接或上传文件二选一"}, status_code=400)
+        # 网页表单里的“提示词”是原帖自带的原文：一字不改保存为 original_prompt
+        if str(meta.get("prompt") or "").strip():
+            meta["original_prompt"] = str(meta.pop("prompt")).strip()
+            meta["prompt_source"] = meta.get("prompt_source") or "用户提供原文"
         item = await run_in_threadpool(_drop_from_payload, url_val, meta, tmp_path, filename)
     except ValueError as e:
         return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
@@ -792,7 +974,10 @@ async def rebuild():
 
 @app.get("/mcp")
 def mcp_discovery(request: Request):
-    """MCP 端点自描述信息（方便远程智能体发现外网中转地址与工具清单）。"""
+    """MCP 端点自描述信息（方便远程智能体发现外网中转地址与工具清单）。
+    客户端按 Streamable HTTP 规范用 GET 打开 SSE 流时（Accept: text/event-stream），返回 405 表示本服务不推送服务器事件。"""
+    if "text/event-stream" in (request.headers.get("accept") or "").lower():
+        return JSONResponse({"error": "此 MCP 服务不提供 SSE 推送，请使用 POST"}, status_code=405, headers={"Allow": "POST"})
     relay = _req_relay(request)
     ip = _client_ip(request)
     mcp_audit.record_mcp_event(
@@ -818,14 +1003,24 @@ def mcp_discovery(request: Request):
 @app.post("/mcp")
 async def mcp_http(request: Request):
     """Streamable HTTP：POST 一个 JSON-RPC 请求，返回一个 JSON-RPC 响应。"""
-    body = await request.json()
-    headers = dict(request.headers)
+    from fastapi.responses import Response
+    try:
+        body = await request.json()
+    except Exception:
+        return JSONResponse({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "请求体不是合法 JSON"}}, status_code=400)
+    headers = {str(k).lower(): v for k, v in request.headers.items()}
+    label = auth.token_label(_token_of(request))
+    if label and not headers.get("x-agent-name"):
+        headers["x-agent-name"] = label          # 平台专用密钥 → 日志里显示平台名
     scheme = request.url.scheme
     ip = _client_ip(request)
     if isinstance(body, list):
         res = [await run_in_threadpool(handle_one, b, headers, scheme, ip) for b in body]
-        return [r for r in res if r is not None]
-    return (await run_in_threadpool(handle_one, body, headers, scheme, ip)) or {}
+        res = [r for r in res if r is not None]
+        return res if res else Response(status_code=202)
+    out = await run_in_threadpool(handle_one, body, headers, scheme, ip)
+    # 通知（没有 id）按规范返回 202 Accepted、不带正文
+    return out if out is not None else Response(status_code=202)
 
 
 def handle_one(req: dict, request_headers: dict | None = None, request_scheme: str = "http", client_ip: str = "") -> dict | None:

@@ -11,7 +11,7 @@ from typing import Any
 from .config import get_data_dir
 
 _LOCK = threading.Lock()
-_MAX_ENTRIES = 300
+_MAX_ENTRIES = 3000
 _AGENTS: dict[str, dict[str, Any]] = {}
 
 
@@ -144,7 +144,7 @@ def _load_logs() -> list[dict]:
     return rows
 
 
-def get_mcp_status(limit: int = 50) -> dict[str, Any]:
+def get_mcp_status(limit: int = 50, offset: int = 0, status: str = "", q: str = "", agent: str = "") -> dict[str, Any]:
     now = time.time()
     with _LOCK:
         logs = _load_logs()
@@ -184,14 +184,31 @@ def get_mcp_status(limit: int = 50) -> dict[str, Any]:
         if online:
             active_count += 1
 
-    recent = list(reversed(logs[-limit:]))
+    rows = list(reversed(logs))
+    st = (status or "").strip().lower()
+    if st == "error":
+        rows = [e for e in rows if e.get("status") not in ("ok", "unauthorized")]
+    elif st:
+        rows = [e for e in rows if e.get("status") == st]
+    if agent:
+        rows = [e for e in rows if e.get("agent") == agent]
+    if q:
+        ql = q.lower()
+        rows = [e for e in rows if ql in json.dumps(e, ensure_ascii=False).lower()]
+    limit = max(1, min(int(limit or 50), 500))
+    offset = max(0, int(offset or 0))
+    page = rows[offset:offset + limit]
     return {
         "ok": True,
         "active_agents": active_count,
         "total_agents": len(agents),
         "total_calls": len(logs),
+        "error_calls": sum(1 for e in logs if e.get("status") not in ("ok",)),
         "agents": agents,
-        "recent_logs": recent,
+        "recent_logs": page,
+        "filtered_total": len(rows),
+        "offset": offset,
+        "has_more": offset + limit < len(rows),
     }
 
 

@@ -1,20 +1,28 @@
 {
   "id": "premiere",
-  "name": "Adobe Premiere Pro",
+  "name": "Adobe Premiere Pro（当前本机未安装）",
   "media": "video",
-  "agent_preamble": "你是一个可以操控 Adobe Premiere Pro 的剪辑智能体（可通过 UXP/ExtendScript 脚本或界面操作）。请按以下步骤执行，每步完成后汇报时间线状态。",
+  "agent_preamble": "你是一个可以操控 Adobe Premiere Pro 的剪辑智能体。注：用户当前电脑未安装 Premiere Pro，如需使用请先安装桌面版并挂载 UXP + MCP 桥接插件；否则建议改选“剪映专业版”或“Hypit”。",
+  "skills_mcp": {
+    "preferred": "社区 MCP：Adobe_Premiere_Pro_MCP / premiere-mcp（Node.js stdio MCP + Premiere UXP 插件执行序列、轨道与导出的异步 JS API）。",
+    "packages": [
+      "MCP: Adobe_Premiere_Pro_MCP (UXP plugin bridge)",
+      "脚本接口: Premiere UXP API (require('premierepro')) / 遗留 ExtendScript"
+    ],
+    "install_hint": "本机未检测到 Premiere Pro 安装记录；若目标设备已安装可用 UXP MCP 自动编排序列。"
+  },
   "ops": {
-    "project": "新建项目 → 新建序列，设置帧尺寸、帧率与像素长宽比",
-    "import": "项目面板导入素材，按顺序放入 V1 轨",
-    "cut": "剃刀工具 (C) 或 Ctrl+K 在时间码处切开，波纹删除多余片段",
-    "transition": "效果面板 → 视频过渡，拖到剪辑点并设置时长",
-    "captions": "文本面板 → 转录序列 → 创建字幕；在基本图形面板设置样式",
-    "tts": "配音外部生成后导入 A1 轨；或使用插件 TTS",
-    "stickers": "基本图形面板添加图形/动态贴纸到 V2/V3 轨",
-    "music": "音乐放 A2 轨，用标记 (M) 标出节拍点并对齐剪辑点",
-    "color": "Lumetri 颜色面板：基本校正 + 创意 LUT",
-    "speed": "右键 → 速度/持续时间，或时间重映射",
-    "export": "文件 → 导出 → 媒体：H.264，匹配序列设置，比特率 VBR 1 次 10-16 Mbps",
-    "composite": "AI 镜头导入 V2 轨；Ultra Key 或对象蒙版抠像，嵌套序列合成，Lumetri 匹配色彩，必要时加胶片颗粒统一质感"
+    "project": "文件 → 新建 → 项目与序列，设置帧尺寸、帧率 30fps 与方形像素 1.0",
+    "import": "项目面板导入素材（Ctrl+I），按顺序拖入 V1 轨",
+    "cut": "剃刀工具 (C) 或 Ctrl+K 在时间码切开，Shift+Delete 波纹删除多余片段",
+    "transition": "效果面板 → 视频过渡，拖到剪辑点并设定过渡持续时间",
+    "captions": "文本面板 → 转录序列 → 从转录创建字幕；在基本图形面板统一字幕样式",
+    "tts": "外部 TTS/配音生成后导入 A1 轨，或使用音频 Essential Sound 面板做对话响度匹配",
+    "stickers": "基本图形面板添加 MOGRT 动效角标/标签到 V2/V3 轨",
+    "music": "音乐放 A2 轨，按 M 添加节拍标记对齐 V1 切点并设音频闪避",
+    "color": "Lumetri 颜色面板：基本校正 + 创意 LUT 统一影调",
+    "speed": "右键 → 速度/持续时间，或使用时间重映射关键帧",
+    "export": "文件 → 导出 → 媒体（Ctrl+M）：H.264，匹配序列设置，比特率 VBR 1 次 10–16 Mbps",
+    "composite": "AI 镜头放 V2 轨；使用 Ultra Key 或对象蒙版抠像并嵌套序列合成，Lumetri 匹配色彩"
   }
 }

@@ -33,6 +33,7 @@ function openSettingsModal(){
   loadResolverConfig();
   loadRelay();
   loadMcpStatus();
+  loadVectorConfig();
   loadStorage();
   loadAutostart();
   loadCreatorPwdBox();
@@ -51,11 +52,19 @@ async function checkCreatorStatus(){
   }catch(e){ return {password_set:false, unlocked:false, require_setup:true}; }
 }
 async function enterCreatorMode(){
+  // 客户展厅直接打开；点「创作者工作台」才验证：开了 OTP 只验 OTP，没开 OTP 验创作者密码
   const st = await checkCreatorStatus();
   if(st.unlocked){
     setViewMode('creator');
-    loadAiConfig(); loadResolverConfig(); loadRelay(); loadMcpStatus(); loadStorage(); loadAutostart(); loadCreatorPwdBox(); loadBackupBox();
+    loadAiConfig(); loadResolverConfig(); loadRelay(); loadMcpStatus(); loadVectorConfig(); loadStorage(); loadAutostart(); loadCreatorPwdBox(); loadBackupBox();
     loadQueue();
+    if(st.otp_mode && !st.otp_bound && st.can_bind_otp) showBind();   // Docker 部署还没绑 OTP：进了工作台先提示绑定
+    return;
+  }
+  if(st.otp_bound){ openCreatorAuthModal('otp'); return; }
+  if(st.otp_mode && !st.password_set){
+    if(st.can_bind_otp){ showBind(); return; }
+    alert('这台服务器开启了 OTP 但还没绑定。\n请在电脑上运行「NAS一键更新.bat」，选择“绑定/换绑 OTP”完成绑定后再进入创作者工作台。');
     return;
   }
   openCreatorAuthModal(st.require_setup ? 'setup' : 'unlock');
@@ -65,7 +74,16 @@ function openCreatorAuthModal(kind){
   const title = document.getElementById('creatorAuthTitle');
   const body = document.getElementById('creatorAuthBody');
   if(!m || !title || !body) return;
-  if(kind === 'setup'){
+  if(kind === 'otp'){
+    title.textContent = '🔐 OTP 验证';
+    body.innerHTML = `<p style="color:#475569;margin:0 0 10px">进入「🛠️ 创作者工作台」需要先验证 OTP：打开手机验证器 App，输入 6 位数。</p>
+      <input id="caPwd1" class="set-input" inputmode="numeric" maxlength="6" placeholder="6 位验证码" style="font-size:20px;letter-spacing:4px" onkeydown="if(event.key==='Enter')submitCreatorAuth('otp')">
+      <div class="set-row" style="margin-top:12px">
+        <span id="caMsg" style="color:#dc2626;font-size:12px;margin-right:auto"></span>
+        <button type="button" class="btn-ghost" onclick="closeCreatorAuthModal()">取消</button>
+        <button type="button" class="btn-accent" onclick="submitCreatorAuth('otp')">验证</button>
+      </div>`;
+  }else if(kind === 'setup'){
     title.textContent = '🔐 首次设置创作者工作台密码';
     body.innerHTML = `<p style="color:#475569;margin:0 0 10px">为了避免客户直接看到提示词、AI 配置与内部接口，请先设置进入创作者工作台的密码（至少 4 位，可在「⚙️ 设置」随时修改）。</p>
       <div style="display:flex;flex-direction:column;gap:8px">
@@ -97,6 +115,15 @@ function closeCreatorAuthModal(){
 async function submitCreatorAuth(kind){
   const p1 = (document.getElementById('caPwd1')?.value || '').trim();
   const msg = document.getElementById('caMsg');
+  if(kind === 'otp'){
+    if(!/^\d{6}$/.test(p1)){ if(msg) msg.textContent = '请输入 6 位数字验证码'; return; }
+    const r = await fetch('/api/auth/login', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({code: p1})});
+    const d = await r.json();
+    if(!r.ok || !d.ok){ if(msg) msg.textContent = d.error || '验证码不对'; return; }
+    closeCreatorAuthModal();
+    await enterCreatorMode();   // OTP 通过后，继续验证（或首次设置）创作者密码
+    return;
+  }
   if(kind === 'setup'){
     const p2 = (document.getElementById('caPwd2')?.value || '').trim();
     if(p1.length < 4){ if(msg) msg.textContent = '密码至少需要 4 位'; return; }
@@ -108,14 +135,12 @@ async function submitCreatorAuth(kind){
     if(!p1){ if(msg) msg.textContent = '请输入密码'; return; }
     const r = await fetch('/api/creator/unlock', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({password: p1})});
     const d = await r.json();
+    if(d.otp_required){ openCreatorAuthModal('otp'); return; }
     if(!r.ok || !d.ok){ if(msg) msg.textContent = d.error || '密码错误'; return; }
   }
   creatorPwdSet = true;
-  creatorUnlocked = true;
   closeCreatorAuthModal();
-  setViewMode('creator');
-  loadAiConfig(); loadResolverConfig(); loadRelay(); loadMcpStatus(); loadStorage(); loadAutostart(); loadCreatorPwdBox(); loadBackupBox();
-  loadQueue();
+  await enterCreatorMode();
 }
 async function lockCreatorMode(){
   await fetch('/api/creator/lock', {method:'POST'});
@@ -126,7 +151,7 @@ function loadCreatorPwdBox(){
   const box = document.getElementById('creatorPwdBox');
   if(!box) return;
   box.innerHTML = `
-    <p style="margin:2px 0 6px;color:#64748b">进入「🛠️ 创作者工作台」需验证密码（Docker 部署时先验 OTP、再验创作者密码）。</p>
+    <p style="margin:2px 0 6px;color:#64748b">客户展厅无需登录。进入「🛠️ 创作者工作台」：NAS/Docker 开了 OTP 时只验 OTP；本地运行没有 OTP 时验下面这个创作者密码。点“立即锁定”后需重新验证。</p>
     <div class="set-row">
       <input id="cpOld" type="password" class="set-input" style="flex:1;min-width:160px" placeholder="当前创作者密码">
       <input id="cpNew" type="password" class="set-input" style="flex:1;min-width:160px" placeholder="新密码（至少 4 位）">
@@ -435,7 +460,6 @@ async function loadRelay(refresh=false){
     const ddnsChips = (d.ddns_candidates || []).map(c =>
       `<button type="button" class="set-btn" onclick="pickDdnsDomain('${(c.url||'').replace(/'/g,"\\'")}')">使用：${escHtml(c.url)}</button>`
     ).join('');
-    const cfgJson = JSON.stringify(d.mcp_client_config || {}, null, 2);
     const ma = d.mcp_auth || {};
     const mcpReq = ma.require_auth !== false;
     const mcpTok = ma.token || '';
@@ -480,11 +504,7 @@ async function loadRelay(refresh=false){
       </div>
       <p style="margin:4px 0"><b>REST API 基地址：</b><code>${escHtml(d.api_base_url || '')}</code> ｜ <b>静态资源前缀：</b><code>${escHtml(d.files_base_url || '')}</code></p>
       <p style="margin:4px 0;color:#64748b">${escHtml((d.auth && d.auth.mcp_note) || '')}</p>
-      <pre style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:10px;overflow:auto;margin:6px 0">${escHtml(cfgJson)}</pre>
-      <div class="set-row">
-        <button type="button" class="set-btn primary" onclick="copyRelayConfig()">复制远程 MCP 客户端配置</button>
-        <span id="relayCopyMsg" style="font-size:12px;color:#16a34a"></span>
-      </div>
+      <div id="mcpClientBox"></div>
     `;
   }catch(e){}
 }
@@ -565,51 +585,178 @@ async function loadMcpStatus(){
   const box = document.getElementById('mcpStatusBox');
   if(!badge || !box) return;
   try{
-    const r = await fetch('/api/mcp-status?limit=50');
+    const r = await fetch('/api/mcp-status?limit=1');
     const d = await r.json();
-    if(!r.ok || !d.ok){
-      badge.textContent = '需先解锁创作者工作台';
-      return;
-    }
-    badge.textContent = `最近活跃 ${d.active_agents||0} / 累计 ${d.total_agents||0} 个智能体 · 调用 ${d.total_calls||0} 次 · 守门${d.require_auth?'已开启':'已关闭'}`;
+    if(!r.ok || !d.ok){ badge.textContent = '需先解锁创作者工作台'; return; }
+    badge.textContent = `在线 ${d.active_agents||0} / 累计 ${d.total_agents||0} 个智能体 · 调用 ${d.total_calls||0} 次 · 守门${d.require_auth?'已开启':'已关闭'}`;
     badge.style.color = (d.active_agents||0) > 0 ? '#16a34a' : '#64748b';
-    const agentsHtml = (d.agents || []).length ? d.agents.map(a => `
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;border:1px solid #e2e8f0;border-radius:8px;background:${a.online?'#f0fdf4':'#f8fafc'}">
-        <div>
-          <span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${a.online?'#16a34a':'#94a3b8'};margin-right:6px"></span>
-          <b>${escHtml(a.agent||'unknown')}</b>
-          <span style="font-size:12px;color:#64748b;margin-left:6px">${escHtml(a.ip||'-')} · ${escHtml(a.transport||'http')}</span>
-        </div>
-        <div style="font-size:12px;color:#475569">
-          最近：<code>${escHtml(a.last_tool || a.last_method || '-')}</code>
-          （成功 ${a.ok_count||0} / 异常 ${a.error_count||0} · ${escHtml((a.last_seen||'').replace('T',' ').slice(0,19))}）
-        </div>
+    const top = (d.agents||[]).slice(0, 3).map(a=>`<span class="agent-chip ${a.online?'on':''}" title="${escHtml(a.ip||'')}">${escHtml(a.agent||'unknown')}</span>`).join('');
+    box.innerHTML = `<div class="set-row">
+        ${top || '<span class="muted">暂无智能体连接记录</span>'}
+        ${(d.agents||[]).length>3?`<span class="muted">等 ${(d.agents||[]).length} 个</span>`:''}
       </div>
-    `).join('') : '<div style="color:#64748b">暂无智能体连接记录（智能体调用 /mcp 后会自动出现在这里）</div>';
-    const logsHtml = (d.recent_logs || []).slice(0, 20).map(l => {
-      const stColor = l.status==='ok' ? '#16a34a' : (l.status==='unauthorized' ? '#d97706' : '#dc2626');
-      return `<tr>
-        <td style="padding:4px 6px;border-bottom:1px solid #f1f5f9;white-space:nowrap">${escHtml((l.ts||'').replace('T',' ').slice(5,19))}</td>
-        <td style="padding:4px 6px;border-bottom:1px solid #f1f5f9">${escHtml(l.agent||'-')}<div style="font-size:11px;color:#94a3b8">${escHtml(l.ip||'-')}</div></td>
-        <td style="padding:4px 6px;border-bottom:1px solid #f1f5f9"><code>${escHtml(l.tool || l.method || '-')}</code></td>
-        <td style="padding:4px 6px;border-bottom:1px solid #f1f5f9;max-width:220px;word-break:break-all;font-size:12px;color:#475569">${escHtml(l.args_summary || l.detail || '-')}</td>
-        <td style="padding:4px 6px;border-bottom:1px solid #f1f5f9;color:${stColor};font-weight:600;white-space:nowrap">${escHtml(l.status||'-')} (${l.duration_ms||0}ms)</td>
-      </tr>`;
-    }).join('');
-    box.innerHTML = `
-      <div class="set-row" style="margin-bottom:8px">
-        <button type="button" class="set-btn" onclick="loadMcpStatus()">刷新状态</button>
-        <button type="button" class="set-btn" onclick="clearMcpStatus()">清空操作日志</button>
-      </div>
-      <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:10px">${agentsHtml}</div>
-      ${logsHtml ? `<div style="max-height:220px;overflow:auto;border:1px solid #e2e8f0;border-radius:8px"><table style="width:100%;border-collapse:collapse;font-size:12px"><thead><tr style="background:#f8fafc;text-align:left"><th style="padding:5px 6px">时间</th><th style="padding:5px 6px">智能体 / IP</th><th style="padding:5px 6px">方法 / 工具</th><th style="padding:5px 6px">参数摘要</th><th style="padding:5px 6px">状态</th></tr></thead><tbody>${logsHtml}</tbody></table></div>` : ''}
-    `;
+      <div class="set-row" style="margin-top:6px">
+        <button type="button" class="set-btn primary" onclick="openMcpLogModal()">📜 查看连接与操作日志${d.error_calls?`（失败 ${d.error_calls}）`:''}</button>
+        <button type="button" class="set-btn" onclick="loadMcpStatus()">刷新</button>
+      </div>`;
   }catch(e){}
+}
+let mcpLogTab = 'logs', mcpLogOffset = 0, mcpLogRows = [], mcpLogAgents = [];
+function openMcpLogModal(){ document.getElementById('mcpLogModal').style.display='block'; switchLogTab('logs'); }
+function closeMcpLogModal(){ document.getElementById('mcpLogModal').style.display='none'; loadMcpStatus(); }
+function switchLogTab(tab){
+  mcpLogTab = tab;
+  document.getElementById('logTabLogs').classList.toggle('on', tab==='logs');
+  document.getElementById('logTabAgents').classList.toggle('on', tab==='agents');
+  document.getElementById('logFilters').style.visibility = tab==='logs' ? 'visible' : 'hidden';
+  reloadMcpLogs();
+}
+function reloadMcpLogs(){ mcpLogOffset = 0; mcpLogRows = []; fetchMcpLogs(); }
+async function fetchMcpLogs(){
+  const scroll = document.getElementById('mcpLogScroll'); if(!scroll) return;
+  const p = new URLSearchParams({limit: 100, offset: mcpLogOffset,
+    status: document.getElementById('logStatus').value, agent: document.getElementById('logAgent').value,
+    q: document.getElementById('logQ').value.trim()});
+  let d; try{ d = await (await fetch('/api/mcp-status?'+p)).json(); }catch(_){ return; }
+  if(!d.ok) return;
+  mcpLogAgents = d.agents || [];
+  const sel = document.getElementById('logAgent'), cur = sel.value;
+  const names = Array.from(new Set(mcpLogAgents.map(a=>a.agent)));
+  sel.innerHTML = '<option value="">全部智能体</option>' + names.map(n=>`<option value="${escHtml(n)}" ${n===cur?'selected':''}>${escHtml(n)}</option>`).join('');
+  if(mcpLogTab === 'agents'){
+    scroll.innerHTML = mcpLogAgents.length ? mcpLogAgents.map(a=>`<div class="agent-row ${a.online?'on':''}">
+        <div><span class="dot"></span><b>${escHtml(a.agent||'unknown')}</b> <span class="muted">${escHtml(a.ip||'-')} · ${escHtml(a.transport||'http')}</span></div>
+        <div class="muted">最近：<code>${escHtml(a.last_tool || a.last_method || '-')}</code> · 成功 ${a.ok_count||0} / 异常 ${a.error_count||0} · ${escHtml((a.last_seen||'').replace('T',' ').slice(0,19))}</div>
+      </div>`).join('') : '<p class="muted" style="padding:12px">暂无智能体连接记录</p>';
+    document.getElementById('mcpLogCount').textContent = `共 ${mcpLogAgents.length} 个智能体`;
+    return;
+  }
+  mcpLogRows = mcpLogRows.concat(d.recent_logs || []);
+  mcpLogOffset += (d.recent_logs || []).length;
+  scroll.innerHTML = `<table class="log-table"><thead><tr><th>时间</th><th>智能体 / IP</th><th>方法 / 工具</th><th>参数 / 说明</th><th>状态</th></tr></thead><tbody>
+    ${mcpLogRows.map(l=>{
+      const cls = l.status==='ok' ? 'ok' : (l.status==='unauthorized' ? 'warn' : 'err');
+      return `<tr><td class="nowrap">${escHtml((l.ts||'').slice(5,19))}</td>
+        <td>${escHtml(l.agent||'-')}<div class="muted">${escHtml(l.ip||'-')}</div></td>
+        <td><code>${escHtml(l.tool || l.method || '-')}</code></td>
+        <td class="wrap">${escHtml(l.args_summary || l.detail || '-')}</td>
+        <td class="st ${cls}">${escHtml(l.status||'-')}<div class="muted">${l.duration_ms||0}ms</div></td></tr>`;
+    }).join('') || '<tr><td colspan="5" class="muted" style="padding:12px">没有符合条件的日志</td></tr>'}</tbody></table>
+    ${d.has_more?'<div style="text-align:center;padding:10px"><button type="button" class="btn-ghost sm" onclick="fetchMcpLogs()">加载更多</button></div>':''}`;
+  document.getElementById('mcpLogCount').textContent = `显示 ${mcpLogRows.length} / ${d.filtered_total||0} 条（全部 ${d.total_calls||0} 条）`;
 }
 async function clearMcpStatus(){
   if(!confirm('确认清空 MCP 连接统计与操作日志？')) return;
   await fetch('/api/mcp-status', {method:'DELETE'});
-  await loadMcpStatus();
+  reloadMcpLogs(); loadMcpStatus();
+}
+
+// ---------- 多平台智能体接入配置 ----------
+let mcpClientsInfo = null;
+async function loadMcpClients(){
+  const box = document.getElementById('mcpClientBox'); if(!box) return;
+  let d; try{ d = await (await fetch('/api/mcp-clients')).json(); }catch(_){ return; }
+  if(!d.ok){ box.innerHTML=''; return; }
+  mcpClientsInfo = d;
+  const prev = {p: document.getElementById('mcpPlatform')?.value, a: document.getElementById('mcpAddress')?.value, t: document.getElementById('mcpTokenSel')?.value};
+  box.innerHTML = `<div class="client-cfg">
+      <b>🔌 智能体接入配置（按平台自动生成，可接入多个平台）</b>
+      <div class="set-row" style="margin-top:6px">
+        <label>平台 <select id="mcpPlatform" onchange="renderMcpClientConfig()">${(d.platforms||[]).map(p=>`<option value="${escHtml(p.id)}">${escHtml(p.name)}</option>`).join('')}</select></label>
+        <label>智能体在哪 <select id="mcpAddress" onchange="renderMcpClientConfig()">${(d.addresses||[]).map(a=>`<option value="${escHtml(a.id)}">${escHtml(a.name)} · ${escHtml(a.base)}</option>`).join('')}</select></label>
+        <label>密钥 <select id="mcpTokenSel" onchange="renderMcpClientConfig()"><option value="">主密钥</option>${(d.tokens||[]).map(t=>`<option value="${escHtml(t.name)}">${escHtml(t.name)} 专用</option>`).join('')}</select></label>
+      </div>
+      <div class="set-row">
+        <button type="button" class="set-btn" onclick="createPlatformToken()">为当前平台生成专用密钥</button>
+        ${(d.tokens||[]).length?`<span class="muted">已有专用密钥：${(d.tokens||[]).map(t=>`${escHtml(t.name)} <a href="javascript:void(0)" data-n="${escHtml(t.name)}" onclick="deletePlatformToken(this.dataset.n)">吊销</a>`).join('，')}</span>`:'<span class="muted">每个平台用自己的密钥：日志按平台名显示，某个平台不用了单独吊销即可</span>'}
+      </div>
+      <p class="muted" id="mcpCfgFile" style="margin:6px 0 2px"></p>
+      <pre id="mcpCfgText" class="cfg-pre"></pre>
+      <div class="set-row"><button type="button" class="set-btn primary" onclick="copyToClipboard(document.getElementById('mcpCfgText').textContent,'已复制配置')">复制配置</button>
+        <span id="mcpCfgNote" class="muted"></span></div>
+    </div>`;
+  if(prev.p) document.getElementById('mcpPlatform').value = prev.p;
+  if(prev.a && [...document.getElementById('mcpAddress').options].some(o=>o.value===prev.a)) document.getElementById('mcpAddress').value = prev.a;
+  else if((d.addresses||[]).some(a=>a.id==='public')) document.getElementById('mcpAddress').value = 'public';
+  if(prev.t) document.getElementById('mcpTokenSel').value = prev.t;
+  renderMcpClientConfig();
+}
+async function renderMcpClientConfig(){
+  const platform = document.getElementById('mcpPlatform')?.value; if(!platform) return;
+  const body = {platform, address: document.getElementById('mcpAddress').value, token_name: document.getElementById('mcpTokenSel').value};
+  const d = await (await fetch('/api/mcp-clients/config', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)})).json();
+  if(!d.ok) return;
+  document.getElementById('mcpCfgFile').textContent = `写到：${d.file}　｜　MCP 地址：${d.mcp_url}　｜　密钥：${d.uses_token ? d.token_name : '不需要'}`;
+  document.getElementById('mcpCfgText').textContent = d.config;
+  document.getElementById('mcpCfgNote').textContent = [d.note, (d.address||{}).note, d.after].filter(Boolean).join(' ');
+}
+async function createPlatformToken(){
+  const sel = document.getElementById('mcpPlatform');
+  const name = (sel.options[sel.selectedIndex]?.text || '').replace(/（.*?）/g,'').trim();
+  const custom = prompt('专用密钥的平台名称（日志里会显示这个名字）：', name);
+  if(!custom) return;
+  const d = await (await fetch('/api/mcp-clients/token', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({name: custom})})).json();
+  if(!d.ok){ alert(d.error || '生成失败'); return; }
+  await loadMcpClients();
+  document.getElementById('mcpTokenSel').value = d.name;
+  renderMcpClientConfig();
+}
+async function deletePlatformToken(name){
+  if(!confirm(`吊销「${name}」的专用密钥？使用它的智能体将无法再连接。`)) return;
+  await fetch('/api/mcp-clients/token/' + encodeURIComponent(name), {method:'DELETE'});
+  loadMcpClients();
+}
+
+// ---------- 向量模型配置 ----------
+async function loadVectorConfig(){
+  const badge = document.getElementById('vectorBadge'), box = document.getElementById('vectorBox');
+  if(!badge || !box) return;
+  let d; try{ d = await (await fetch('/api/vector-config')).json(); }catch(_){ return; }
+  if(!d.ok){ badge.textContent = '需先解锁创作者工作台'; return; }
+  const c = d.config || {};
+  const textOn = String(d.active_backend||'').startsWith('svc:');
+  badge.textContent = `文本：${textOn ? '向量服务 ' + d.active_backend : (d.active_backend||'本地')} ｜ 图文：${d.clip_configured ? (d.clip_available ? '可用' : '暂不可用') : '未配置'}`;
+  badge.style.color = textOn || d.clip_available ? '#16a34a' : '#64748b';
+  const rx = d.reindex || {}, w = d.image_worker || {};
+  box.innerHTML = `
+    <p class="muted" style="margin:2px 0 8px">服务只在局域网内使用，不需要密钥。文本向量用于标题/标签/简介/字幕的语义检索；图文向量（Chinese-CLIP）用于以文搜图、以图搜图、找相似画面。两套向量分开存，维度都是 512。视频只对保留下来的前 / 中 / 尾 3 帧建图片向量。</p>
+    <div class="set-row"><span style="min-width:96px">文本向量服务</span><input id="vecTextUrl" class="set-input" style="flex:1" value="${escHtml(c.text_url||'')}" placeholder="http://192.168.68.200:18767/v1/embeddings"></div>
+    <div class="set-row"><span style="min-width:96px">文本模型名</span><input id="vecTextModel" class="set-input" style="flex:1" value="${escHtml(c.text_model||'bge-small-zh-v1.5')}"></div>
+    <div class="set-row"><span style="min-width:96px">图文向量服务</span><input id="vecClipUrl" class="set-input" style="flex:1" value="${escHtml(c.clip_url||'')}" placeholder="http://192.168.68.200:18768"></div>
+    <div class="set-row"><span style="min-width:96px">超时（秒）</span><input id="vecTimeout" class="set-input" style="width:80px" value="${escHtml(c.timeout||10)}">
+      <label><input type="checkbox" id="vecImgOn" ${c.image_enabled!==false?'checked':''}> 入库时生成图片向量（CPU 推理约 1 秒/张，后台逐张排队）</label></div>
+    <div class="set-row">
+      <button type="button" class="set-btn" onclick="testVectorConfig()">测试连接</button>
+      <button type="button" class="set-btn primary" onclick="saveVectorConfig()">保存并重建向量索引</button>
+      <button type="button" class="set-btn" onclick="reindexVectors()">仅重建索引</button>
+      <span id="vecMsg" class="muted"></span>
+    </div>
+    <p class="muted" style="margin:6px 0 0">文本向量 ${d.vectors||0} 条（好用 ${d.rated_good||0}）· 图片向量 ${d.image_vectors||0} 张 / ${d.image_items||0} 个素材 · 图片排队 ${d.image_queue||0}${rx.running?' · 正在重建索引…':''}${w.last_error?' · 最近错误：'+escHtml(w.last_error):''}</p>`;
+}
+function collectVectorPayload(){
+  return {text_url: document.getElementById('vecTextUrl').value.trim(), text_model: document.getElementById('vecTextModel').value.trim(),
+    clip_url: document.getElementById('vecClipUrl').value.trim(), timeout: document.getElementById('vecTimeout').value.trim(),
+    image_enabled: document.getElementById('vecImgOn').checked};
+}
+async function testVectorConfig(){
+  const m = document.getElementById('vecMsg'); m.textContent = '测试中…';
+  const d = await (await fetch('/api/vector-config/test', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(collectVectorPayload())})).json();
+  const parts = [];
+  if(d.text) parts.push(d.text.ok ? `文本 ✓ ${d.text.dim} 维 ${d.text.ms}ms` : `文本 ✗ ${d.text.error||('HTTP '+d.text.http)}`);
+  if(d.clip) parts.push(d.clip.ok ? `图文 ✓ ${d.clip.dim} 维 ${d.clip.ms}ms` : `图文 ✗ ${d.clip.error||d.clip.health_error||'失败'}`);
+  m.textContent = parts.join(' ｜ ') || d.error || '';
+  m.style.color = d.ok ? '#16a34a' : '#dc2626';
+}
+async function saveVectorConfig(){
+  const m = document.getElementById('vecMsg'); m.textContent = '保存中…';
+  const d = await (await fetch('/api/vector-config', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({...collectVectorPayload(), reindex: true})})).json();
+  m.textContent = d.ok ? '已保存，后台正在重建向量索引' : (d.error||'保存失败');
+  setTimeout(loadVectorConfig, 1500);
+}
+async function reindexVectors(){
+  await fetch('/api/memory/reindex', {method:'POST'});
+  document.getElementById('vecMsg').textContent = '后台正在重建索引…';
+  setTimeout(loadVectorConfig, 1500);
 }
 function loadBackupBox(){
   const box = document.getElementById('backupBox');
@@ -642,7 +789,7 @@ async function restoreConfigBackup(){
     return;
   }
   if(msg){ msg.style.color = '#16a34a'; msg.textContent = `恢复成功，已重建 ${d.rebuilt||0} 条素材索引`; }
-  loadAiConfig(); loadResolverConfig(); loadRelay(true); loadMcpStatus(); loadStorage(); load();
+  loadAiConfig(); loadResolverConfig(); loadRelay(true); loadMcpStatus(); loadVectorConfig(); loadStorage(); load();
 }
 async function loadStorage(){
   const box = document.getElementById('storageBox');
@@ -787,9 +934,7 @@ async function checkAuth(){
     if(otpSec) otpSec.style.display = authMode==='otp' ? '' : 'none';
     const rebindBtn = document.getElementById('rebindBtn');
     if(rebindBtn) rebindBtn.style.display = authMode==='otp' ? '' : 'none';
-    if(authMode !== 'otp') return true;
-    if(!s.bound){ showBind(); return false; }
-    if(!s.authed){ showLogin(); return false; }
+    // 客户展厅不再需要 OTP 登录，直接打开；OTP 改在点「创作者工作台」时验证（见 enterCreatorMode）
     return true;
   }catch(e){ return true; }
 }
@@ -817,19 +962,20 @@ async function doLogin(){
 async function showBind(){
   const r=await fetch('/api/auth/setup',{method:'POST'});
   const d=await r.json();
-  if(!d.ok){ showAuth('🔐 绑定', `<p>失败：${d.error||''}</p>`); return; }
+  if(!d.ok){ alert('OTP 绑定失败：'+(d.error||r.status)); return; }
   showAuth('📱 第一次用：扫码绑定 OTP', `<p>用手机验证器 App（Google / 微软验证器都行）扫下面二维码，扫完输 6 位数确认。</p>
     ${d.qr?`<img src="${d.qr}" style="width:220px;height:220px">`:'<p>二维码生成不了，手动输密钥：</p>'}
     <p>密钥：<code>${d.secret}</code>（也可手动输进验证器 App）</p>
     <input id="bindCode" placeholder="6 位验证码" maxlength="6" style="font-size:20px;width:160px">
-    <button class="primary" onclick="doBind()">确认绑定</button> <span id="authMsg"></span>`);
+    <button class="primary" onclick="doBind()">确认绑定</button> <span id="authMsg"></span>
+    <p><button onclick="location.reload()">稍后再绑，返回展厅</button></p>`);
 }
 async function doBind(){
   const code=document.getElementById('bindCode').value.trim();
   const r=await fetch('/api/auth/bind',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({code})});
   const d=await r.json();
   if(!d.ok){ document.getElementById('authMsg').textContent='失败：'+(d.error||r.status); return; }
-  alert('绑定成功，以后登录都要输 OTP'); location.reload();
+  alert('绑定成功，以后进入创作者工作台都要输 OTP'); location.reload();
 }
 async function startRebind(){
   const r=await fetch('/api/auth/setup',{method:'POST'});
@@ -975,7 +1121,8 @@ async function show(id){
       ${src?`<a class="btn-accent" href="${escHtml(src)}" target="_blank" rel="noopener noreferrer">▶ 打开原片</a><button type="button" class="btn-ghost" data-url="${escHtml(src)}" onclick="openQrModal(event, this.dataset.url)">📱 扫码看原片</button>`:''}
       <button type="button" class="btn-ghost" data-id="${escHtml(it.id)}" onclick="toggleCart(event, this.dataset.id);show(this.dataset.id)">${inCart?'✓ 已加入意向单':'+ 加入意向单'}</button>
     </div>
-    ${(it.keywords||[]).length?`<p class="muted">关键词：${(it.keywords||[]).map(escHtml).join('，')}</p>`:''}`;
+    ${(it.keywords||[]).length?`<p class="muted">关键词：${(it.keywords||[]).map(escHtml).join('，')}</p>`:''}
+    <div id="similarBox"></div>`;
   if(creator){
     html += `<div class="creator-only creator-panel">
       <h3>状态：${escHtml(STATUS_LABEL[it.analysis_status||'']||it.analysis_status)} ${it.analysis_mode?`<small>（${escHtml(it.analysis_mode)}）</small>`:''}</h3>
@@ -983,8 +1130,33 @@ async function show(id){
       ${it.user_note?`<pre class="note">${escHtml(it.user_note)}</pre>`:''}
       <p>素材来源：<select id="kindSel"><option value="" ${!it.source_kind?'selected':''}>未判定</option><option value="ai_generated" ${it.source_kind==='ai_generated'?'selected':''}>AI 生成</option><option value="real_shot" ${it.source_kind==='real_shot'?'selected':''}>实拍</option><option value="hybrid" ${it.source_kind==='hybrid'?'selected':''}>虚实合成（实拍 + AI）</option></select>
         <button type="button" class="btn-ghost" onclick="saveKind('${escHtml(it.id)}')">保存</button> <span id="kindMsg" class="muted"></span></p>
-      <h3>通用提示词 <small>（来源：${escHtml(it.prompt_source||'—')}）</small></h3><pre>${escHtml(it.prompt||'（暂无，等待智能体拆解）')}</pre>
+      ${it.original_prompt?`<h3>📜 原帖提示词原文 <small>（${escHtml(it.prompt_source||'原帖原文')}，一字不改，智能体不会覆盖）</small></h3><pre>${escHtml(it.original_prompt)}</pre>`
+        :`<h3>通用提示词 <small>（来源：${escHtml(it.prompt_source||'—')}）</small></h3><pre>${escHtml(it.prompt||'（暂无，等待智能体拆解）')}</pre>`}
+      ${(it.analysis_slots||{}).agent_prompt?`<h3>🤖 智能体拆解版 <small>（原文已保留，拆解结果另存）</small></h3><pre>${escHtml(it.analysis_slots.agent_prompt)}</pre>`:''}
+      ${(it.analysis_slots||{}).cn_prompt_template?`<h3>🧩 中文复刻模板 <small>（${(it.analysis_slots.cn_prompt_template_source==='auto')?'按规则自动占位符化：{{核心主体}} 等替换成客户的内容':'智能体 / 创作者撰写'}）</small>
+        <button type="button" class="btn-ghost sm" data-t="${escHtml(it.analysis_slots.cn_prompt_template)}" onclick="copyToClipboard(this.dataset.t,'已复制模板')">复制</button></h3><pre>${escHtml(it.analysis_slots.cn_prompt_template)}</pre>`:''}
       <p class="muted">剪辑手法：${escHtml(it.editing_technique||'—')} ｜ 配音：${escHtml(it.voice_tone||'—')} ｜ 字幕：${escHtml(it.subtitle_style||'—')} ｜ 贴纸：${escHtml(it.sticker_style||'—')}</p>
+      ${(()=>{
+        const sl = it.analysis_slots || {};
+        const hs = sl.hybrid_spec || {};
+        const ais = sl.ai_production_spec || {};
+        const ics = sl.image_commercial_spec || {};
+        const parts = [];
+        if(sl.en_prompt_template) parts.push(`<div><b>🌐 英文 AI 模板：</b><pre style="margin:4px 0">${escHtml(sl.en_prompt_template)}</pre></div>`);
+        if(sl.negative_prompt) parts.push(`<div><b>🚫 负面防崩坏词：</b>${escHtml(sl.negative_prompt)}</div>`);
+        if(ais && Object.keys(ais).length){
+          parts.push(`<div><b>🎨 AI 视觉引擎规格：</b>介质=${escHtml(ais.art_medium||'—')} ｜ 推荐模型=${escHtml(ais.recommended_models||'—')}<br>布光材质：${escHtml(ais.lighting_and_material||'—')}<br>构图画幅：${escHtml(ais.composition_and_ratio||'—')}<br>生成链路：${escHtml(ais.recommended_workflow||'—')}<br>排版留白：${escHtml(ais.text_layout_tip||'—')}</div>`);
+        }
+        if(ics && Object.keys(ics).length){
+          parts.push(`<div><b>🖼️ 商业图片与排版规格：</b>用途=${escHtml(ics.usage_type||'—')} ｜ 工艺=${escHtml(ics.product_integration_mode||'—')}<br>构图焦点：${escHtml(ics.composition_and_focus||'—')}<br>配色布光：${escHtml(ics.color_and_lighting||'—')}<br>文字安全区：${escHtml(ics.text_safe_zone||'—')}<br>精修排版：${escHtml(ics.retouch_and_design_steps||'—')}<br>客户素材：${escHtml(ics.client_material_needed||'—')}</div>`);
+        }
+        if(sl.hook_formula) parts.push(`<div><b>🎯 口播/标题公式：</b>${escHtml(sl.hook_formula)}</div>`);
+        if(sl.storyboard_template) parts.push(`<div><b>🎞️ 15秒通用分镜：</b><pre style="margin:4px 0">${escHtml(sl.storyboard_template)}</pre></div>`);
+        if(hs && Object.keys(hs).length){
+          parts.push(`<div><b>🧩 虚实与实拍接单清单：</b>模式=${escHtml(hs.ai_intervention_mode||'无')} ｜ 门槛=${escHtml(hs.client_threshold||'—')}<br>实拍层：${escHtml(hs.real_shot_checklist||'—')}<br>AI 加工：${escHtml(hs.ai_generation_task||'无')} ｜ 切换机关：${escHtml(hs.transition_trigger||'无')}<br>防穿帮：${escHtml(hs.consistency_anchor||'—')}</div>`);
+        }
+        return parts.length ? `<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:10px;margin:8px 0;font-size:12px;line-height:1.6">${parts.join('')}</div>` : '';
+      })()}
       <h3>🎯 复刻包（按模型 / 剪辑软件生成）</h3>
       <div class="pack-form">
         <label>目标模型 <select id="packModel"></select></label>
@@ -1009,6 +1181,17 @@ async function show(id){
     document.getElementById('packTool').innerHTML = (kind==='ai_generated' ? '<option value="">（AI 生成素材无需剪辑工作流）</option>' : '') + optionList(cat.tools, media, kind==='ai_generated' ? '' : (cat.defaults.tool||{})[media]);
     genPack(it.id);
   }
+  loadSimilar(it.id);
+}
+async function loadSimilar(id){
+  const box = document.getElementById('similarBox'); if(!box) return;
+  try{
+    const d = await (await fetch('/api/items/'+encodeURIComponent(id)+'/similar?limit=8')).json();
+    if(!d.ok || !d.available || !(d.items||[]).length){ box.innerHTML = ''; return; }
+    (d.items||[]).forEach(x=>{ if(!items.find(y=>y.id===x.id)) items.push(x); });
+    box.innerHTML = `<h3>🖼️ 画面相似的案例</h3><div class="sim-row">${d.items.map(x=>`<div class="sim-card" data-id="${escHtml(x.id)}" onclick="show(this.dataset.id)">
+      <img src="${escHtml(fileUrl(x.preview_path||x.frame_middle))}"><span>${escHtml((x.title||'').slice(0,14))}</span><small>${escHtml(String(x.similarity||''))}</small></div>`).join('')}</div>`;
+  }catch(_){ box.innerHTML=''; }
 }
 function closeDetail(){ document.getElementById('detail').style.display='none'; }
 async function saveKind(id){
@@ -1077,6 +1260,29 @@ async function aiSearch(){
       <img src="${escHtml(fileUrl(x.preview_path||x.frame_middle))}"><div><b>${escHtml(x.title||'')}</b><p class="muted">${escHtml(x.l2||'')} / ${escHtml(x.l3||'')}</p><p>${escHtml(x.reason||'')}</p></div></div>`).join('')}</div>`;
 }
 
+// ---------- 以图搜图（需配置图文向量服务） ----------
+function pickSearchImage(){ document.getElementById('imgSearchFile')?.click(); }
+async function imageSearch(input){
+  const f = input.files && input.files[0]; if(!f) return;
+  const box = document.getElementById('aiResult'); box.style.display='block'; box.innerHTML='正在按画面找相似案例…';
+  const fd = new FormData(); fd.append('file', f);
+  try{
+    const r = await fetch('/api/image-search', {method:'POST', body: fd});
+    const d = await r.json();
+    if(!d.ok){ box.innerHTML = escHtml(d.error || '没找到相似案例'); return; }
+    renderSearchResults(d, '🖼️ 画面相似的案例');
+  }catch(e){ box.innerHTML = '搜索失败：' + escHtml(e?.message || e); }
+  finally{ input.value = ''; }
+}
+function renderSearchResults(d, title){
+  const box = document.getElementById('aiResult');
+  (d.recommendations||[]).forEach(x=>{ if(!items.find(y=>y.id===x.id)) items.push(x); });
+  box.innerHTML = `<div class="ai-head"><h3>${escHtml(title)}：${(d.recommendations||[]).length} 个</h3><small class="muted">${escHtml(d.mode||'')}</small>
+      <button type="button" class="btn-ghost sm" onclick="document.getElementById('aiResult').style.display='none'">收起</button></div>
+    <div class="ai-recs">${(d.recommendations||[]).map(x=>`<div class="ai-rec" data-id="${escHtml(x.id)}" onclick="show(this.dataset.id)">
+      <img src="${escHtml(fileUrl(x.preview_path||x.frame_middle))}"><div><b>${escHtml(x.title||'')}</b><p class="muted">${escHtml(x.l2||'')} / ${escHtml(x.l3||'')}</p><p>${escHtml(x.reason||'')}</p></div></div>`).join('') || '<p class="muted">暂无相似案例</p>'}</div>`;
+}
+
 // ---------- 丢个灵感（交给 MCP 智能体）+ 待处理队列 ----------
 async function addItem(e){
   e.preventDefault();
@@ -1134,7 +1340,7 @@ function closeQueueModal(){ document.getElementById('queueModal').style.display=
   const st = await checkCreatorStatus();
   if(st.unlocked && localStorage.getItem('linggan_view_mode') === 'creator'){
     setViewMode('creator');
-    loadAiConfig(); loadResolverConfig(); loadRelay(); loadMcpStatus(); loadStorage(); loadAutostart(); loadCreatorPwdBox(); loadBackupBox();
+    loadAiConfig(); loadResolverConfig(); loadRelay(); loadMcpStatus(); loadVectorConfig(); loadStorage(); loadAutostart(); loadCreatorPwdBox(); loadBackupBox();
     loadQueue();
   }else{
     setViewMode('client');

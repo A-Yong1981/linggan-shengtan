@@ -17,3 +17,6 @@ backups/
 *.log
 linggan-shengtan/
 auth.json
+data-test/
+logs/
+scripts/nas_deploy.local.json

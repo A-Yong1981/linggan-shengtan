@@ -26,11 +26,17 @@
     "default": "lowres, bad anatomy, bad hands, text, watermark, blurry, jpeg artifacts, worst quality"
   },
   "params": {
-    "syntax": "(关键词:1.2) 加权；CFG/步数/采样器在节点设置；参考图用 IPAdapter / ControlNet"
+    "aspect_ratios": [
+      "1024x1024",
+      "896x1152",
+      "1152x896",
+      "768x1344"
+    ],
+    "syntax": "(关键词:1.2) 加权；CFG/步数/采样器在 KSampler 节点设置；负向词接 CLIPTextEncode(Negative)；参考图用 IPAdapter / ControlNet"
   },
   "tips": [
     "英文标签式，逗号分隔",
-    "重要元素用 (word:1.2) 加权",
-    "客户产品图用 IPAdapter/ControlNet 保持一致"
+    "重要元素用 (word:1.2) 加权，权重一般不超过 1.4",
+    "客户产品图用 IPAdapter / ControlNet 保持主体结构与标签一致"
   ]
 }

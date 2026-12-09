@@ -1,21 +1,29 @@
 {
   "id": "hypit",
-  "name": "Hypit",
+  "name": "Hypit（AI 原生 SVML 视频工程）",
   "media": "video",
-  "agent_preamble": "你是一个可以操控 Hypit 的 AI 剪辑智能体。请按以下工作流完成剪辑；Hypit 中没有对应功能的步骤请用最接近的功能替代并说明。",
-  "ops": {
-    "project": "新建作品，选择画面比例",
-    "import": "导入视频/图片素材，按时间线顺序排列",
-    "cut": "在时间线上分割并删除多余片段",
-    "transition": "在片段之间添加转场",
-    "captions": "使用自动字幕/文字功能添加字幕并统一样式",
-    "tts": "使用 AI 配音/文字转语音选择音色",
-    "stickers": "添加贴纸/特效元素",
-    "music": "添加背景音乐并按节拍对齐",
-    "color": "使用滤镜/调色",
-    "speed": "调整片段速度",
-    "export": "导出 1080P MP4",
-    "composite": "导入 AI 生成镜头，用抠像/画中画功能与实拍合成，统一滤镜色调"
+  "agent_preamble": "你是一个使用 Hypit（SVML / SVS / SVRun 视频编程系统，本机路径 D:\\AiData\\hypit）的 AI 导演与剪辑智能体。不要用传统拖拽思维：优先加载 hypit Skill，用 Script + SVML 组件编写工程，通过 hypit CLI 编译、预览与无头 Chromium 渲染出片。",
+  "skills_mcp": {
+    "preferred": "调用本地已安装的 hypit Skill（D:\\AiData\\hypit\\skills\\hypit\\SKILL.md）与 hypit CLI，直接生成 .svml 工程并编译渲染，无需人工点击桌面界面。",
+    "packages": [
+      "Skill: hypit (npx skills add hypit-ai/hypit -g)",
+      "组件: audio-track / caption-fine / visual-clips / timeline",
+      "生成与抠像组件: seedance / seedream / gpt-image / volcengine-matting / whisperx"
+    ],
+    "install_hint": "本机已存在 D:\\AiData\\hypit（Node 22.15+ / pnpm 10.33）；使用 hypit auth 管理凭据，hypit plan 预估费用，hypit build 渲染。"
   },
-  "note": "Hypit 的具体菜单名称请按你使用的版本在 app/edit_tool_library/hypit.json 中调整"
+  "ops": {
+    "project": "在目标工程目录创建 Brief、Treatment 与入口 .svml 文件；Canvas 显式配置画布比例（9:16 1080x1920 或 16:9 1920x1080）与 Timeline 帧率（30fps）",
+    "import": "用 media / media-local 接入客户素材与参考图（不删除原文件），在 Source 里声明资产与绝对时间 Window",
+    "cut": "在 Script（<script> 语义时间轴）中通过 Selection / Moment 锚定切点，用 VisualClip / AudioClip 的 Window 控制起止片段（锚定在词与节拍上，而非硬写死秒数）",
+    "transition": "使用 composition / timeline 组件转场或景别切换动效响应 Moment 事件",
+    "captions": "接入 WhisperX（provider-whisperx-local）逐词对齐口播时间，再用 caption / caption-fine 组件渲染卡拉 OK 词盒或品牌高可读字幕",
+    "tts": "接入 elevenlabs-speech / fishaudio-speech / mimo-speech 生成口播配音，并输出对齐时间戳供 Script 与字幕绑定",
+    "stickers": "使用 comment-sticker / graphic-compositions / motion-graphics 组件挂载角标、标签与动效贴纸",
+    "music": "通过 audio-track 组件放置背景音乐，设定闪避（ducking）与鼓点 Window 对齐画面节奏",
+    "color": "在 Prompt Kit（seedream / seedance / gpt-image）与 visual 组件 CSS/滤镜中统一画面色彩、色调与对比度",
+    "speed": "在 VisualClip 采样参数或 ffmpeg 预处理/时间重映射中调节片段倍速",
+    "export": "运行 hypit plan 校验成本与素材就绪度 → hypit build 触发 64 并发无头 Chromium + ffmpeg 渲染导出 1080P MP4；交付前检查 snapshots 帧网格与 Studio 回放",
+    "composite": "实拍口播作为 A-roll 放入 VisualClip；AI 镜头用 seedance / wan / gpt-image Recipe 生成后作为 B-roll；需要人像/物体叠加时调用 volcengine-matting 抠出透明通道在空间树中合成"
+  }
 }

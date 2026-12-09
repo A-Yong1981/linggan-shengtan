@@ -7,3 +7,9 @@ __pycache__/
 dist/
 build/
 .DS_Store
+data-test/
+logs/
+backups/
+scripts/nas_deploy.local.json
+linggan.config.json
+*.zip

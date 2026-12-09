@@ -32,6 +32,11 @@ def main():
     os.environ["LINGGAN_DATA_DIR"] = str(tmp_dir / "data")
     os.environ["LINGGAN_CONFIG_FILE"] = str(tmp_dir / "linggan.config.json")
     os.environ["LINGGAN_MCP_REQUIRE_AUTH"] = "0"
+    os.environ["LINGGAN_RELAY_CACHE_TTL"] = "0"
+    os.environ["LINGGAN_RELAY_AUTO_TUNNEL"] = "0"
+    os.environ["LINGGAN_RELAY_CONFIG_PATHS"] = ""
+    os.environ["LINGGAN_DDNS_CONFIG_PATH"] = str(tmp_dir / "no_ddns.yaml")
+    os.environ["LINGGAN_PUBLIC_URL"] = ""
     for k in ("GEMINI_API_KEY", "OPENAI_API_KEY", "DEEPSEEK_API_KEY", "OLLAMA_URL"):
         os.environ[k] = ""
 
@@ -83,6 +88,7 @@ def main():
     srv = HTTPServer(("127.0.0.1", srv_port), _Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     app_port = _free_port()
+    os.environ["LINGGAN_PUBLIC_URL"] = f"http://127.0.0.1:{app_port}"
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=app_port, log_level="warning"))
     t = threading.Thread(target=server.run, daemon=True)
     t.start()

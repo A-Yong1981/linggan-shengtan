@@ -18,11 +18,16 @@ FIELDS = [
     # v3：素材来源 / 智能体拆解任务状态 / 按模型与剪辑软件的复刻包
     "source_kind", "analysis_status", "analysis_mode", "analysis_error", "user_note",
     "recreate_prompts", "edit_workflows", "prompt_ratings", "analysis_slots", "updated_at",
+    "original_prompt",
 ]
 
 NEW_TEXT_COLS = ("theme", "creation_mode", "ai_model", "edit_tool", "edit_workflow",
                  "source_kind", "analysis_status", "analysis_mode", "analysis_error", "user_note",
-                 "recreate_prompts", "edit_workflows", "prompt_ratings", "analysis_slots", "updated_at")
+                 "recreate_prompts", "edit_workflows", "prompt_ratings", "analysis_slots", "updated_at",
+                 "original_prompt")
+
+# 一层分类改名：旧名 → (新名, 对应素材来源)
+L1_RENAMES = {"电商视觉": ("虚实合成", "hybrid"), "视频剪辑": ("实拍剪辑", "real_shot")}
 
 # 未完成智能体拆解的状态（客户展厅不展示）
 PENDING_STATUSES = ("queued", "ready", "claimed", "failed")
@@ -73,8 +78,13 @@ def init_db() -> None:
         if fts_cols and "theme" not in fts_cols:
             conn.execute("INSERT INTO items_fts(items_fts) VALUES('rebuild')")
         # 一层分类改名：电商视觉 → 虚实合成（老数据平滑迁移）
-        if conn.execute("SELECT 1 FROM items WHERE l1='电商视觉' LIMIT 1").fetchone():
-            conn.execute("UPDATE items SET l1='虚实合成', source_kind=COALESCE(NULLIF(source_kind,''),'hybrid') WHERE l1='电商视觉'")
+        migrated = False
+        for old_l1, (new_l1, kind) in L1_RENAMES.items():
+            if conn.execute("SELECT 1 FROM items WHERE l1=? LIMIT 1", (old_l1,)).fetchone():
+                conn.execute("UPDATE items SET l1=?, source_kind=COALESCE(NULLIF(source_kind,''),?) WHERE l1=?",
+                             (new_l1, kind, old_l1))
+                migrated = True
+        if migrated:
             conn.execute("INSERT INTO items_fts(items_fts) VALUES('rebuild')")
         # 向量记忆：每条素材/每条提示词一行，float32 BLOB
         conn.execute("""CREATE TABLE IF NOT EXISTS memory_vectors (
@@ -83,6 +93,12 @@ def init_db() -> None:
         )""")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_mem_item ON memory_vectors(item_id)")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_mem_kind ON memory_vectors(kind, target)")
+        # 图文向量（Chinese-CLIP）：与文本向量空间不通，单独建表；每张预览图/每个关键帧一行
+        conn.execute("""CREATE TABLE IF NOT EXISTS image_vectors (
+            key TEXT PRIMARY KEY, item_id TEXT, frame TEXT, src_mtime REAL, dim INTEGER, backend TEXT,
+            vec BLOB, updated_at TEXT
+        )""")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_imgvec_item ON image_vectors(item_id)")
         conn.commit()
     finally:
         conn.close()
@@ -118,8 +134,8 @@ def upsert_item(item: dict) -> dict:
     conn = connect()
     try:
         data = {k: item.get(k, "") for k in FIELDS}
-        if data.get("l1") == "电商视觉":
-            data["l1"] = "虚实合成"
+        if data.get("l1") in L1_RENAMES:
+            data["l1"] = L1_RENAMES[data["l1"]][0]
         data["keywords"] = _list_to_str(item.get("keywords", []))
         data["tags"] = _list_to_str(item.get("tags", []))
         for k in JSON_FIELDS:
@@ -153,6 +169,7 @@ def delete_item(item_id: str) -> bool:
     try:
         cur = conn.execute("DELETE FROM items WHERE id=?", (item_id,))
         conn.execute("DELETE FROM memory_vectors WHERE item_id=?", (item_id,))
+        conn.execute("DELETE FROM image_vectors WHERE item_id=?", (item_id,))
         conn.commit()
         return cur.rowcount > 0
     finally:
@@ -211,6 +228,8 @@ def list_items(filters: dict | None = None, limit: int = 100) -> list[dict]:
     try:
         sql = "SELECT * FROM items WHERE 1=1"
         args: list = []
+        if filters.get("l1") in L1_RENAMES:
+            filters = {**filters, "l1": L1_RENAMES[filters["l1"]][0]}
         for key in ("media_type", "l1", "l2", "l3", "creation_mode", "ai_model", "edit_tool", "source_kind"):
             if filters.get(key):
                 sql += f" AND {key}=?"
@@ -237,7 +256,7 @@ def list_items(filters: dict | None = None, limit: int = 100) -> list[dict]:
                 except Exception:
                     fts_ids = []
             ors = []
-            like_fields = ("title", "theme", "prompt", "keywords", "tags", "author", "user_note", "l2", "l3")
+            like_fields = ("title", "theme", "prompt", "original_prompt", "keywords", "tags", "author", "user_note", "l2", "l3")
             for t in terms or [q]:
                 like = f"%{t}%"
                 ors.append("(" + " OR ".join(f"{f} LIKE ?" for f in like_fields) + ")")
