@@ -29,8 +29,17 @@
   <select id="fL2" onchange="load()"><option value="">二层：全部行业场景</option></select>
   <select id="fL3" onchange="load()"><option value="">三层：全部艺术风格</option></select>
   <span id="count"></span>
+  <span style="color:#888;font-size:12px">视频只显示一张主图，鼠标移上去看前中尾三帧；图片点一下放大看。</span>
 </div>
 <div id="grid"></div>
+<div id="hoverPop" style="display:none;position:fixed;z-index:60;pointer-events:none;background:#fff;border:1px solid #ddd;border-radius:10px;padding:8px;box-shadow:0 4px 16px rgba(0,0,0,.25);width:420px;max-width:90vw">
+  <div id="hoverFrames" style="display:flex;gap:4px"></div>
+  <p style="margin:4px 0 0;font-size:12px;color:#888">前 / 中 / 尾 三帧预览</p>
+</div>
+<div id="lightbox" style="display:none;position:fixed;inset:0;z-index:70;background:rgba(0,0,0,.85);align-items:center;justify-content:center;cursor:zoom-out" onclick="closeLightbox()">
+  <img id="lightboxImg" style="max-width:92vw;max-height:92vh;border-radius:8px" onclick="event.stopPropagation()">
+  <span style="position:absolute;top:12px;right:18px;color:#fff;font-size:28px;cursor:pointer" onclick="closeLightbox()">×</span>
+</div>
 <div id="detail"><div class="box" id="detailBox"></div></div>
 <form id="addForm" onsubmit="return addItem(event)">
   <b>➕ 新增素材：</b>

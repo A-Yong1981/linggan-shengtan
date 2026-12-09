@@ -88,6 +88,19 @@ function copyPrompt(id){
   const text=(it.prompt||'（无提示词）')+'\n'+planText(it);
   navigator.clipboard.writeText(text).then(()=>alert('已复制提示词 + 创作方案'));
 }
+function openLightbox(src){ if(!src) return; document.getElementById('lightboxImg').src=src; document.getElementById('lightbox').style.display='flex'; }
+function closeLightbox(){ document.getElementById('lightbox').style.display='none'; }
+function hoverFrames(ev, id){
+  const it = items.find(x=>x.id===id); if(!it || it.media_type!=='video') return;
+  const pop = document.getElementById('hoverPop');
+  document.getElementById('hoverFrames').innerHTML = ['frame_start','frame_middle','frame_end'].map(k=>
+    `<img src="${fileUrl(it[k])}" style="width:32%;border-radius:6px">`).join('');
+  pop.style.display='block';
+  const x = Math.min(ev.clientX + 16, window.innerWidth - 440);
+  const y = Math.min(ev.clientY + 16, window.innerHeight - 200);
+  pop.style.left = Math.max(8, x)+'px'; pop.style.top = Math.max(8, y)+'px';
+}
+function hideHover(){ document.getElementById('hoverPop').style.display='none'; }
 async function loadTaxonomy(){
   const t = await (await fetch('/api/taxonomy')).json();
   const fill = (id, arr) => { const s = document.getElementById(id); arr.forEach(v=>{ const o=document.createElement('option'); o.value=v.value||v; o.textContent=v.label||v; s.appendChild(o); }); };
@@ -101,9 +114,10 @@ async function load(){
   items = d.items||[];
   document.getElementById('count').textContent = '共 '+items.length+' 条';
   document.getElementById('grid').innerHTML = items.map(it=>{
+    // 视频卡片只显示一张主图（中帧）；鼠标移上去才弹三帧预览；图片点一下放大
     const imgs = it.media_type==='video'
-      ? `<div class="frames"><img src="${fileUrl(it.frame_start)}"><img src="${fileUrl(it.frame_middle)}"><img src="${fileUrl(it.frame_end)}"></div>`
-      : `<img src="${fileUrl(it.preview_path||it.original_path)}">`;
+      ? `<img src="${fileUrl(it.frame_middle||it.frame_start)}" onmouseenter="hoverFrames(event,'${it.id}')" onmouseleave="hideHover()" onclick="event.stopPropagation();openLightbox('${fileUrl(it.frame_middle||it.frame_start)}')">`
+      : `<img src="${fileUrl(it.preview_path||it.original_path)}" onclick="event.stopPropagation();openLightbox('${fileUrl(it.preview_path||it.original_path)}')">`;
     return `<div class="card" onclick="show('${it.id}')">${imgs}<div class="body"><h3>${it.title||''}</h3>
       <p>${(it.prompt||'').slice(0,60)}</p>
       <span class="tag">${it.l1||''}</span><span class="tag">${it.l2||''}</span><span class="tag">${it.l3||''}</span>
@@ -114,8 +128,8 @@ async function load(){
 function show(id){
   const it = items.find(x=>x.id===id); if(!it) return;
   const imgs = it.media_type==='video'
-    ? ['frame_start','frame_middle','frame_end'].map((k,i)=>`<p>第 ${['前','中','尾'][i]} 帧</p><img class="big" src="${fileUrl(it[k])}">`).join('')
-    : `<img class="big" src="${fileUrl(it.original_path||it.preview_path)}">`;
+    ? ['frame_start','frame_middle','frame_end'].map((k,i)=>`<p>第 ${['前','中','尾'][i]} 帧</p><img class="big" src="${fileUrl(it[k])}" onclick="openLightbox('${fileUrl(it[k])}')" style="cursor:zoom-in">`).join('')
+    : `<img class="big" src="${fileUrl(it.original_path||it.preview_path)}" onclick="openLightbox('${fileUrl(it.original_path||it.preview_path)}')" style="cursor:zoom-in">`;
   document.getElementById('detailBox').innerHTML = `<h2>${it.title}</h2>
     <p>${it.l1} / ${it.l2} / ${it.l3} · ${it.media_type==='video'?'视频（只存3帧）':'图片'} ${it.duration?('· '+it.duration+' 秒'):''}</p>
     ${imgs}
