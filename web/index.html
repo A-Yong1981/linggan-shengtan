@@ -146,63 +146,66 @@
       <h2>⚙️ 工作台设置</h2>
       <button type="button" class="btn-ghost" onclick="closeSettingsModal()">关闭 ✕</button>
     </div>
-      <div class="settings-section">
+    <nav class="set-tabs" id="setTabs" role="tablist" aria-label="设置分类"></nav>
+    <div class="set-body" id="setBody">
+      <div class="settings-section" data-tab="monitor" data-tab-label="🩺 链路监控" role="tabpanel">
     <h3>🩺 全自动链路监控（磁盘 / API 额度 / 向量 / 代理 / 队列） <span id="monitorBadge" style="font-weight:500;font-size:12px;color:#64748b">加载中…</span></h3>
     <div class="set-row">
       <button type="button" class="set-btn primary" onclick="openMonitorModal()">📊 打开全链路监控面板</button>
       <button type="button" class="set-btn" onclick="loadMonitorSummary()">刷新状态</button>
     </div>
   </div>
-<div class="settings-section">
+<div class="settings-section" data-tab="ai" data-tab-label="🤖 AI 模型" role="tabpanel">
       <h3>🤖 AI 检索与拆解智能体（国内 / 美国主流模型 + 代理） <span id="aiBadge" style="font-weight:500;font-size:12px;color:#64748b">加载中…</span></h3>
       <div id="aiConfigBox" style="font-size:13px;line-height:1.7"></div>
     </div>
-    <div class="settings-section">
+    <div class="settings-section" data-tab="resolver" data-tab-label="🎬 视频解析" role="tabpanel">
       <h3>🎬 平台视频解析链路（抖音 / 小红书 / 快手 / X / B站 / YouTube） <span id="resolverBadge" style="font-weight:500;font-size:12px;color:#64748b">加载中…</span></h3>
       <div id="resolverBox" style="font-size:13px;line-height:1.7"></div>
     </div>
-    <div class="settings-section">
+    <div class="settings-section" data-tab="trends" data-tab-label="🔥 热门采集" role="tabpanel">
       <h3>🔥 每日热门风向自动采集（开关 / 周期 / 采集平台） <span id="trendsCfgBadge" style="font-weight:500;font-size:12px;color:#64748b">加载中…</span></h3>
       <div id="trendsCfgBox" style="font-size:13px;line-height:1.7"></div>
     </div>
-    <div class="settings-section">
+    <div class="settings-section" data-tab="relay" data-tab-label="🌐 外网对接" role="tabpanel">
       <h3>🌐 外网域名 &amp; 远程智能体对接（MCP / API） <span id="relayBadge" style="font-weight:500;font-size:12px;color:#64748b">加载中…</span></h3>
       <div id="relayBox" style="font-size:13px;line-height:1.7"></div>
     </div>
-    <div class="settings-section">
+    <div class="settings-section" data-tab="mcp" data-tab-label="📡 MCP 日志" role="tabpanel">
       <h3>📡 MCP 连接状态与智能体操作日志 <span id="mcpStatusBadge" style="font-weight:500;font-size:12px;color:#64748b">加载中…</span></h3>
       <div id="mcpStatusBox" style="font-size:13px;line-height:1.7"></div>
     </div>
-    <div class="settings-section">
+    <div class="settings-section" data-tab="vector" data-tab-label="🧠 向量模型" role="tabpanel">
       <h3>🧠 向量模型（语义检索 / 以文搜图 / 以图搜图） <span id="vectorBadge" style="font-weight:500;font-size:12px;color:#64748b">加载中…</span></h3>
       <div id="vectorBox" style="font-size:13px;line-height:1.7"></div>
     </div>
-    <div class="settings-section">
+    <div class="settings-section" data-tab="asr" data-tab-label="🎙️ 语音转写" role="tabpanel">
       <h3>🎙️ 语音转写（拆配音文案用） <span id="asrBadge" style="font-weight:500;font-size:12px;color:#64748b">加载中…</span></h3>
       <div id="asrBox" style="font-size:13px;line-height:1.7"></div>
     </div>
-    <div class="settings-section">
+    <div class="settings-section" data-tab="storage" data-tab-label="💾 数据存储" role="tabpanel">
       <h3>💾 数据保存目录与远程存储（本地 / SMB / NFS / WebDAV）</h3>
       <div id="storageBox" style="font-size:13px;line-height:1.7"></div>
     </div>
-    <div class="settings-section">
+    <div class="settings-section" data-tab="autostart" data-tab-label="🚀 开机自启" role="tabpanel">
       <h3>🚀 本地运行 &amp; 开机自启</h3>
       <div id="autostartBox" style="font-size:13px;line-height:1.7"></div>
     </div>
-    <div class="settings-section">
+    <div class="settings-section" data-tab="creator" data-tab-label="🔐 创作者密码" role="tabpanel">
       <h3>🔐 创作者工作台密码（客户展厅隔离）</h3>
       <div id="creatorPwdBox" style="font-size:13px;line-height:1.7"></div>
     </div>
-    <div class="settings-section">
+    <div class="settings-section" data-tab="backup" data-tab-label="💼 备份还原" role="tabpanel">
       <h3>💼 系统配置备份与还原（仅配置，不含素材库）</h3>
       <div id="backupBox" style="font-size:13px;line-height:1.7"></div>
     </div>
-    <div class="settings-section" id="otpSettingsSection" style="display:none">
+    <div class="settings-section" data-tab="otp" data-tab-label="🔑 OTP 换绑" role="tabpanel" id="otpSettingsSection" style="display:none">
       <h3>🔐 Docker OTP 安全换绑</h3>
       <p style="font-size:13px;color:#64748b;margin:4px 0 8px">换绑流程：先点“开始换绑”验证旧 OTP，通过后扫新码、输新码确认，旧码立即作废。</p>
       <button type="button" id="rebindBtn" class="btn-ghost" onclick="startRebind()">开始换绑 OTP</button> <span id="rebindMsg"></span>
       <div id="rebindBody" style="margin-top:8px"></div>
     </div>
+  </div>
   </div>
 </div>
 

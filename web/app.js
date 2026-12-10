@@ -2111,3 +2111,48 @@ async function clearMonitorEvents(ev){
     alert('清空失败：' + e);
   }
 }
+
+
+// ---------- 设置弹窗：多标签切换（v3.7.14）----------
+// 标签由 #setBody 里每个 .settings-section 的 data-tab / data-tab-label 自动生成；以后新增配置区块会自动出现新标签。
+// 区块本身 style.display='none'（如未开 OTP 时的 OTP 换绑）不生成标签。上次停留的标签记在 localStorage。
+function buildSettingsTabs(){
+  const nav = document.getElementById('setTabs'), body = document.getElementById('setBody');
+  if(!nav || !body) return;
+  const secs = Array.from(body.children).filter(s => s.classList.contains('settings-section'));
+  secs.forEach((s, i) => { if(!s.dataset.tab) s.dataset.tab = 'sec' + i; });
+  const visible = secs.filter(s => s.style.display !== 'none');
+  let cur = '';
+  try{ cur = localStorage.getItem('linggan_settings_tab') || ''; }catch(_){}
+  if(!visible.some(s => s.dataset.tab === cur)) cur = visible.length ? visible[0].dataset.tab : '';
+  nav.innerHTML = visible.map(s => {
+    const label = s.dataset.tabLabel || ((s.querySelector('h3') || {}).textContent || '').trim().slice(0, 8);
+    return `<button type="button" role="tab" class="set-tab" data-tab="${escHtml(s.dataset.tab)}" aria-selected="false">${escHtml(label)}</button>`;
+  }).join('');
+  nav.querySelectorAll('.set-tab').forEach(b => { b.onclick = () => switchSettingsTab(b.dataset.tab); });
+  nav.onkeydown = (e) => {   // ← → 键切换标签
+    if(e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    const btns = Array.from(nav.querySelectorAll('.set-tab'));
+    const i = btns.findIndex(b => b.classList.contains('on'));
+    const n = btns[(i + (e.key === 'ArrowRight' ? 1 : -1) + btns.length) % btns.length];
+    if(n){ switchSettingsTab(n.dataset.tab); n.focus(); e.preventDefault(); }
+  };
+  switchSettingsTab(cur);
+}
+function switchSettingsTab(tab){
+  const body = document.getElementById('setBody');
+  if(!body) return;
+  Array.from(body.children).forEach(s => {
+    if(s.classList.contains('settings-section')) s.classList.toggle('tab-off', s.dataset.tab !== tab);
+  });
+  document.querySelectorAll('#setTabs .set-tab').forEach(b => {
+    const on = b.dataset.tab === tab;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-selected', on ? 'true' : 'false');
+    if(on && b.scrollIntoView) b.scrollIntoView({block:'nearest', inline:'nearest'});
+  });
+  body.scrollTop = 0;
+  try{ localStorage.setItem('linggan_settings_tab', tab); }catch(_){}
+}
+const _openSettingsModalOrig = openSettingsModal;
+openSettingsModal = function(){ _openSettingsModalOrig(); buildSettingsTabs(); };
