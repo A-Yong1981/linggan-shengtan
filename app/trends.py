@@ -403,6 +403,126 @@ def _extract_list_items(raw: Any, platform: str, category: str) -> list[dict[str
     return out
 
 
+def _fetch_one_platform(platform: str) -> dict[str, Any]:
+    """v3.7.8 恢复：拉取单个平台每日热门并写入分桶缓存。"""
+    platform = (platform or trends_cfg().get("default_platform") or "douyin").strip().lower()
+    key = _resolver_cfg().get("tikhub_api_key", "")
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    today = datetime.now().strftime("%Y-%m-%d")
+    cache = _read_cache()
+    if not isinstance(cache, dict):
+        cache = {}
+    buckets = cache.get("platforms")
+    if not isinstance(buckets, dict):
+        buckets = {}
+
+    if not key:
+        items = _fallback_local_items(20)
+        entry = {
+            "updated_at": now_str,
+            "updated_day": today,
+            "platform": platform,
+            "source": "local_fallback",
+            "note": "未配置 TikHub API Key，当前展示本库精选案例",
+            "items": items,
+        }
+        buckets[platform] = entry
+        cache.update(entry)
+        cache["platforms"] = buckets
+        _write_cache(cache)
+        return {"ok": True, **entry}
+
+    ok_budget, reason = allow_tikhub("trends")
+    if not ok_budget:
+        old_items = (buckets.get(platform) or {}).get("items") or cache.get("items") or _fallback_local_items(20)
+        return {"ok": False, "error": reason, "platform": platform, "updated_at": cache.get("updated_at", ""), "items": old_items}
+
+    endpoints_map = {
+        "douyin": [
+            ("GET", "/api/v1/douyin/billboard/fetch_hot_rise_list", {"page": 1, "page_size": 20}, None),
+            ("GET", "/api/v1/douyin/billboard/fetch_hot_total_list", {"page": 1, "page_size": 20}, None),
+            ("GET", "/api/v1/douyin/app/v3/fetch_hot_search_list", {}, None),
+        ],
+        "xiaohongshu": [
+            ("POST", "/api/v1/xiaohongshu/pgy/get_content_square", None, {"biz_type": 1, "page_num": 1, "page_size": 20}),
+            ("GET", "/api/v1/xiaohongshu/web/get_home_feed", {"category": "homefeed_recommend"}, None),
+        ],
+        "bilibili": [
+            ("GET", "/api/v1/bilibili/web/fetch_com_popular", {"pn": 1, "ps": 20}, None),
+        ],
+        "tiktok": [
+            ("GET", "/api/v1/tiktok/app/v3/fetch_trending_feed", {"count": 20}, None),
+        ],
+    }
+    ep_list = endpoints_map.get(platform, endpoints_map["douyin"])
+    last_err = ""
+
+    for method, ep, params, jbody in ep_list:
+        r, err = _tikhub_req(method, ep, key=key, params=params, json_body=jbody, timeout=25)
+        ok_http = r is not None and r.status_code == 200
+        record_usage(
+            "tikhub",
+            action="trends",
+            platform=platform,
+            ok=ok_http,
+            detail=f"{ep.rsplit('/', 1)[-1]} " + (f"HTTP {r.status_code}" if r is not None else str(err)[:60]),
+        )
+        if r is not None and r.status_code in (401, 402, 403):
+            old_items = (buckets.get(platform) or {}).get("items") or cache.get("items") or []
+            return {
+                "ok": False,
+                "error": f"TikHub 鉴权或余额异常（HTTP {r.status_code}）：{(r.text or '')[:160]}",
+                "platform": platform,
+                "items": old_items,
+            }
+        if not ok_http:
+            last_err = f"HTTP {r.status_code} ({ep.rsplit('/', 1)[-1]})" if r is not None else str(err)
+            continue
+        try:
+            items = _extract_list_items(r.json(), platform=platform, category="每日热门风向")
+        except Exception as e:
+            last_err = f"响应解析失败：{e}"
+            continue
+        if items:
+            entry = {
+                "updated_at": now_str,
+                "updated_day": today,
+                "platform": platform,
+                "source": "tikhub_daily",
+                "note": f"已更新 {platform} 每日热门 {len(items)} 条",
+                "items": items,
+            }
+            buckets[platform] = entry
+            cache.update(entry)
+            cache["platforms"] = buckets
+            _write_cache(cache)
+            return {"ok": True, **entry}
+        last_err = f"接口返回 200 但未解析到列表数据（{ep.rsplit('/', 1)[-1]}）"
+
+    old_items = (buckets.get(platform) or {}).get("items") or cache.get("items") or []
+    return {"ok": False, "error": f"拉取 {platform} 热榜失败：{last_err}", "platform": platform, "items": old_items}
+
+def fetch_selected_trends(platforms: list[str] | None = None) -> dict[str, Any]:
+    """v3.7.8 恢复：批量拉取多个平台热门榜单。"""
+    targets = platforms or [p["id"] for p in TREND_PLATFORMS]
+    results = {}
+    ok_any = False
+    last_items = []
+    for plat in targets:
+        res = _fetch_one_platform(plat)
+        results[plat] = {"ok": bool(res.get("ok")), "count": len(res.get("items") or []), "error": res.get("error", "")}
+        if res.get("ok"):
+            ok_any = True
+            last_items = res.get("items") or last_items
+    return {
+        "ok": ok_any,
+        "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "results": results,
+        "items": last_items,
+        "note": "已完成所选平台热门刷新",
+    }
+
+
 def fetch_daily_trends(platform: str = "douyin", force: bool = False) -> dict[str, Any]:
     """拉取单个或全部已选平台每日热门榜单并分桶缓存。"""
     raw = (platform or "").strip().lower()
