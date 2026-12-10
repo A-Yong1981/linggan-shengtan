@@ -258,3 +258,5 @@ pre.note{background:#fefce8;border-color:#fef08a}
   margin-top:auto;
   padding-top:8px;
 }
+
+#qrModal,.qr-modal{z-index:1150 !important;}
