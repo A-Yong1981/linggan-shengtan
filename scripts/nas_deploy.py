@@ -1,13 +1,8 @@
-"""灵感圣坛 · NAS 一键更新（Windows 双击 NAS一键更新.bat 运行）
+"""灵感圣坛 · NAS 一键更新（v3.4 安全加固版，Windows 双击 NAS一键更新.bat 运行）
 
-你只需要输入 NAS 的 SSH 登录信息（地址:端口、用户名、密码），其余全自动：
-  SSH 登录 → 自动找到 NAS 上的部署目录 → 备份旧代码和旧镜像 → 上传 app / web / requirements.txt / Dockerfile
-  → 重建并重启容器 → 健康检查（失败可一键回滚）→ OTP 没绑定就当场扫码绑定。
-
-安全约定：
-  * 密码只在内存里用（sudo 也是从 SSH 通道里喂进去），不保存、不打印、不写日志。
-  * 只记住 地址/端口/用户名/部署目录 到 scripts/nas_deploy.local.json（已加入 .gitignore）。
-  * 绝不动 NAS 上的 data/（素材、数据库、配置、auth.json）、.env、docker-compose.yml（第一次部署除外）。
+全自动流水线：
+  SSH 登录 → 自动找到 NAS 部署目录 → 备份旧代码与镜像 → 敏感文件守门检查 →
+  上传 app / web / requirements.txt / Dockerfile / .dockerignore → 重建重启 → 健康检查（支持回滚）→ OTP 检查。
 """
 from __future__ import annotations
 
@@ -29,13 +24,13 @@ PROFILE = ROOT / "scripts" / "nas_deploy.local.json"
 UPLOAD = ["app", "web", "requirements.txt", "Dockerfile", ".dockerignore"]
 FIRST_DEPLOY_EXTRA = ["docker-compose.yml", ".env.example"]
 CODE_ITEMS = "app web requirements.txt Dockerfile .dockerignore docker-compose.yml .env"
-SKIP_DIRS = {"__pycache__", ".pytest_cache", ".mypy_cache"}
+SKIP_DIRS = {"__pycache__", ".pytest_cache", ".mypy_cache", ".venv", "venv"}
 SKIP_SUFFIX = {".pyc", ".pyo", ".log"}
+FORBIDDEN_NAMES = {"linggan.config.json", "auth.json", ".env", "nas_deploy.local.json", "mcp_audit.jsonl"}
 MIRRORS = {"APT_MIRROR": "mirrors.aliyun.com", "PIP_MIRROR": "https://mirrors.aliyun.com/pypi/simple/"}
 KEEP_BACKUPS = 5
 
 
-# ---------------------------------------------------------------- 小工具
 def say(msg: str = "") -> None:
     print(msg, flush=True)
 
@@ -80,7 +75,6 @@ def save_profile(p: dict) -> None:
     PROFILE.write_text(json.dumps(safe, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-# ---------------------------------------------------------------- SSH 封装
 class Remote:
     def __init__(self, paramiko, host: str, port: int, user: str, password: str):
         self.password = password
@@ -95,7 +89,7 @@ class Remote:
             raise SystemExit("✗ 登录失败：用户名或密码不对（也可能这个账号没开 SSH 权限）。")
         except paramiko.SSHException as e:
             raise SystemExit(f"✗ {host}:{port} 不像 SSH 端口（{e}）。\n"
-                             "  这个端口可能是 NAS 网页管理端口。请在 NAS 设置里开启 SSH，然后填 SSH 端口（默认 22，或你在路由器上转发的端口）。")
+                             "  这个端口可能是 NAS 网页管理端口。请在 NAS 设置里开启 SSH，然后填 SSH 端口。")
         except OSError as e:
             raise SystemExit(f"✗ 连不上 {host}:{port}：{e}\n  请确认地址、端口、端口转发是否正确，NAS 是否在线。")
         key = self.cli.get_transport().get_remote_server_key()
@@ -124,12 +118,12 @@ class Remote:
                 s = raw.decode("utf-8", "replace").rstrip("\r")
                 lines.append(s)
                 if show:
-                    say("   │ " + s[-240:])
+                    say("  │ " + s[-240:])
         if buf:
             s = buf.decode("utf-8", "replace")
             lines.append(s)
             if show:
-                say("   │ " + s[-240:])
+                say("  │ " + s[-240:])
         code = chan.recv_exit_status()
         out = "\n".join(lines).strip()
         if check and code != 0:
@@ -151,7 +145,6 @@ class Remote:
                 pass
             finally:
                 sftp.close()
-        # NAS 没开 SFTP 时：直接经 SSH 通道写文件（之后仍做 SHA-256 校验）
         chan = self.cli.get_transport().open_session()
         chan.set_combine_stderr(True)
         chan.exec_command("cat > " + shlex.quote(remote_path))
@@ -170,8 +163,8 @@ class Remote:
             pass
 
 
-# ---------------------------------------------------------------- 本地打包
 def build_bundle(first_deploy: bool) -> tuple[bytes, int]:
+    """打包代码并强制过滤敏感配置文件与缓存，避免污染 NAS 生产配置。"""
     items = UPLOAD + (FIRST_DEPLOY_EXTRA if first_deploy else [])
     buf = io.BytesIO()
     n = 0
@@ -185,6 +178,8 @@ def build_bundle(first_deploy: bool) -> tuple[bytes, int]:
                 rel = f.relative_to(ROOT)
                 if any(part in SKIP_DIRS for part in rel.parts) or f.suffix.lower() in SKIP_SUFFIX:
                     continue
+                if f.name.lower() in FORBIDDEN_NAMES:
+                    continue
                 info = tar.gettarinfo(str(f), arcname=rel.as_posix())
                 info.uid = info.gid = 0
                 info.uname = info.gname = ""
@@ -195,7 +190,6 @@ def build_bundle(first_deploy: bool) -> tuple[bytes, int]:
     return buf.getvalue(), n
 
 
-# ---------------------------------------------------------------- NAS 端探测
 class Deploy:
     def __init__(self, r: Remote, prof: dict):
         self.r = r
@@ -214,7 +208,6 @@ class Deploy:
             return
         code, out = self.r.run("docker ps -q >/dev/null 2>&1 && echo DOCKER_OK")
         if "DOCKER_OK" in out:
-            # Docker 直接可用；部署目录可能属于 root，能 sudo 就顺带用 sudo 做文件操作
             self.r.sudo = True
             code, _ = self.r.run("true", root=True)
             self.r.sudo = code == 0
@@ -224,8 +217,7 @@ class Deploy:
         code, out = self.r.run("docker ps -q >/dev/null && echo DOCKER_OK", root=True)
         if "DOCKER_OK" not in out:
             self.r.sudo = False
-            raise SystemExit("✗ 这个账号没有 Docker 权限，用 sudo 也不行：\n   " + out[-400:] +
-                             "\n  请换管理员账号，或在 NAS 上把该账号加入 docker 组 / 管理员组。")
+            raise SystemExit("✗ 这个账号没有 Docker 权限，用 sudo 也不行：\n  " + out[-400:])
         say("  ✓ 已通过 sudo 获得 Docker 权限（密码经 SSH 通道传入，不会显示）")
 
     def detect_compose(self) -> None:
@@ -235,16 +227,15 @@ class Deploy:
                 self.compose = c
                 say(f"  ✓ 使用 {c}")
                 return
-        raise SystemExit("✗ NAS 上找不到 docker compose。请在 NAS 应用中心安装 Docker（含 Compose）。")
+        raise SystemExit("✗ NAS 上找不到 docker compose。")
 
     def _label(self, key: str) -> str:
-        fmt = "{{ index .Config.Labels \"%s\" }}" % key
+        fmt = '{{ index .Config.Labels "%s" }}' % key
         code, out = self.r.run(f"docker inspect -f {shlex.quote(fmt)} {shlex.quote(self.container)} 2>/dev/null", root=True)
         out = out.strip()
         return "" if code != 0 or out in ("<no value>", "") else out
 
     def find_dir(self) -> bool:
-        """返回 True 表示已有部署；False 表示第一次部署。"""
         cand = self.prof.get("remote_dir") or ""
         if cand:
             code, _ = self.r.run(f"test -f {shlex.quote(cand)}/docker-compose.yml", root=True)
@@ -295,14 +286,13 @@ class Deploy:
         repo = image.rsplit(":", 1)[0] if ":" in image.rsplit("/", 1)[-1] else image
         return repo + ":rollback"
 
-    # ---------- 动作 ----------
     def backup(self) -> str:
         ts = time.strftime("%Y%m%d-%H%M%S")
         d = shlex.quote(self.dir)
         name = f"backups/code-before-update-{ts}.tar.gz"
-        self.r.run(f"cd {d} && mkdir -p backups && files=''; for f in {CODE_ITEMS}; do [ -e \"$f\" ] && files=\"$files $f\"; done; "
-                   f"[ -n \"$files\" ] && tar czf {name} $files; "
-                   f"ls -1t backups/code-before-update-*.tar.gz 2>/dev/null | tail -n +{KEEP_BACKUPS + 1} | xargs -r rm -f", root=True, check=True)
+        self.r.run(f'cd {d} && mkdir -p backups && files=""; for f in {CODE_ITEMS}; do [ -e "$f" ] && files="$files $f"; done; '
+                   f'[ -n "$files" ] && tar czf {name} $files; '
+                   f'ls -1t backups/code-before-update-*.tar.gz 2>/dev/null | tail -n +{KEEP_BACKUPS + 1} | xargs -r rm -f', root=True, check=True)
         self.image = self.image_name()
         code, _ = self.r.run(f"docker image inspect {shlex.quote(self.image)} >/dev/null 2>&1 && "
                              f"docker tag {shlex.quote(self.image)} {shlex.quote(self.rollback_tag(self.image))}", root=True)
@@ -321,7 +311,7 @@ class Deploy:
             raise SystemExit("✗ 上传后校验不一致，已中止（NAS 上的代码没有改动）。请重试。")
         d = shlex.quote(self.dir)
         self.r.run(f"mkdir -p {d}/data && cd {d} && rm -rf app web && tar xzf {tmp} -C {d} && rm -f {tmp}", root=True, check=True)
-        say("  ✓ 上传并校验通过（SHA-256 一致），新代码已放到位，data/ 未触碰")
+        say("  ✓ 上传并校验通过（SHA-256 一致），新代码已放到位，data/ 与生产配置未触碰")
 
     def rebuild(self, use_mirror: bool) -> None:
         d = shlex.quote(self.dir)
@@ -381,7 +371,7 @@ class Deploy:
             return
         bound = "BOUND=True" in out
         if bound and not force:
-            say("  ✓ OTP 已绑定：客户展厅直接打开，进入创作者工作台只验 OTP（不再要创作者密码）")
+            say("  ✓ OTP 已绑定：客户展厅直接打开，进入创作者工作台只验 OTP")
             return
         if bound and not yes("  换绑后旧验证码立即作废、所有已登录的会话下线。确定换绑", False):
             return
@@ -405,7 +395,7 @@ class Deploy:
                     say("  ✓ OTP 绑定成功！以后进入创作者工作台只需输入 OTP。")
                     return
                 say("  验证码不对（注意手机时间要准、30 秒会变一次），再试一次")
-            say("  ! 3 次都没通过，旧状态保持不变。可以稍后在菜单里选“绑定 / 换绑 OTP”重来。")
+            say("  ! 3 次都没通过，旧状态保持不变。")
         finally:
             if qr_path:
                 try:
@@ -424,7 +414,7 @@ def show_qr(url: str) -> str:
     os.close(fd)
     qrcode.make(url).save(path)
     try:
-        os.startfile(path)  # Windows：用看图软件打开二维码
+        os.startfile(path)
     except Exception:
         qr = qrcode.QRCode(border=1)
         qr.add_data(url)
@@ -432,7 +422,6 @@ def show_qr(url: str) -> str:
     return path
 
 
-# ---------------------------------------------------------------- 主流程
 def main() -> None:
     say("=" * 58)
     say("  灵感圣坛 · NAS 一键更新")
@@ -508,10 +497,10 @@ def main() -> None:
                 if exists and yes("要回滚到更新前吗", True):
                     dep.rollback()
                 raise SystemExit(1)
-            say(f"  ✓ 服务正常：素材 {h.get('count', '?')} 条，登录模式 {h.get('auth_mode', '?')}")
+            say(f"  ✓ 服务正常：版本 {h.get('version', '?')}，素材 {h.get('count', '?')} 条，登录模式 {h.get('auth_mode', '?')}")
             step(5, total, "OTP")
             dep.otp(force=False)
-            say("\n全部完成 ✅  客户展厅直接打开；进「🛠️ 创作者工作台」只输 OTP。")
+            say("\n全部完成 ✅ 客户展厅直接打开；进「🛠️ 创作者工作台」只输 OTP。")
             sync_script = ROOT / "scripts" / "git_sync.py"
             if sync_script.exists() and yes("\n顺便把这次部署的代码同步到 GitHub", True):
                 subprocess.call([sys.executable, str(sync_script), "--once", "-m",
@@ -529,7 +518,7 @@ if __name__ == "__main__":
     except SystemExit as e:
         if e.code not in (None, 0):
             say(str(e.code) if not isinstance(e.code, int) else "")
-    except Exception as e:  # 任何意外都给出可读信息，不吐密码
+    except Exception as e:
         say(f"\n✗ 出错：{type(e).__name__}: {e}")
     if os.environ.get("LINGGAN_NO_PAUSE") != "1":
         input("\n按回车关闭窗口…")

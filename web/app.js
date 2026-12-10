@@ -382,13 +382,13 @@ async function loadResolverConfig(){
     badge.textContent = `yt-dlp：${d.ytdlp_available?'已就绪':'未安装'} ｜ Cobalt：${d.cobalt_configured?'已配置':'未配置'} ｜ 国外代理：${d.download_proxy_configured?'已配置':'未配置'}`;
     badge.style.color = (d.ytdlp_available || d.cobalt_configured || d.tikhub_configured) ? '#16a34a' : '#d97706';
     box.innerHTML = `
-      <p style="margin:2px 0 6px;color:#64748b">支持对接局域网 J4125 上的 Cobalt 实例与代理：调用 J4125 Cobalt 与国内平台直连，下载国外视频（X / YouTube / TikTok 等）自动走 J4125 代理。</p>
+      <p style="margin:2px 0 6px;color:#64748b">支持对接局域网 Cobalt 实例与下载代理：调用局域网 Cobalt 与国内平台直连，下载国外视频（X / YouTube / TikTok 等）自动走配置的代理。</p>
       <div class="set-row">
-        <input id="resCobalt" class="set-input" style="flex:1;min-width:220px" value="${escHtml(res.cobalt_api_url||'')}" placeholder="J4125 Cobalt 地址，如 http://192.168.1.x:9000">
+        <input id="resCobalt" class="set-input" style="flex:1;min-width:220px" value="${escHtml(res.cobalt_api_url||'')}" placeholder="局域网 Cobalt 地址，如 http://192.168.1.x:9000">
         <input id="resTikhub" type="password" class="set-input" style="flex:1;min-width:190px" value="${escHtml(res.tikhub_api_key||'')}" placeholder="TikHub API Key（可选）">
       </div>
       <div class="set-row">
-        <input id="resProxy" class="set-input" style="flex:1;min-width:220px" value="${escHtml(res.download_proxy||'')}" placeholder="J4125 国外视频下载代理，如 http://192.168.1.x:7890 或 socks5h://192.168.1.x:7891">
+        <input id="resProxy" class="set-input" style="flex:1;min-width:220px" value="${escHtml(res.download_proxy||'')}" placeholder="国外视频下载代理，如 http://192.168.1.x:7890 或 socks5h://192.168.1.x:7891">
         <select id="resProxyScope" class="set-input" style="width:auto;min-width:190px">
           <option value="foreign_only" ${scope==='foreign_only'?'selected':''}>仅国外平台走代理（国内直连）</option>
           <option value="all" ${scope==='all'?'selected':''}>全部外网下载走代理</option>
@@ -415,7 +415,7 @@ function collectResolverPayload(){
 }
 async function testResolverConfig(){
   const msg = document.getElementById('resMsg');
-  if(msg){ msg.style.color = '#64748b'; msg.textContent = '正在测试 J4125 Cobalt 与代理…'; }
+  if(msg){ msg.style.color = '#64748b'; msg.textContent = '正在测试 Cobalt 与下载代理…'; }
   const r = await fetch('/api/resolver-config/test', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(collectResolverPayload())});
   const d = await r.json();
   if(msg){

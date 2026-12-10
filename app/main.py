@@ -9,6 +9,7 @@ import hmac
 import json
 import os
 import tempfile
+import time
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, Request, UploadFile
@@ -33,10 +34,27 @@ from .mcp_tools import TOOLS, call_tool
 from .relay import build_integration_payload, detect_relay, enrich_item_urls, save_relay_settings
 from .resolver import get_resolver_status, test_resolver_connection, update_resolver_settings
 
-app = FastAPI(title="灵感圣坛", version="3.0.0")
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+app = FastAPI(title="灵感圣坛", version="3.4.0")
+
+# 安全加固：收窄 CORS。默认仅放行本机与局域网私网段（同源访问无需 CORS）；
+# 如需允许特定外网跨域调用，可通过环境变量 LINGGAN_CORS_ORIGINS="https://a.com,https://b.com" 指定。
+_cors_raw = os.environ.get("LINGGAN_CORS_ORIGINS", "").strip()
+_cors_origins = [x.strip().rstrip("/") for x in _cors_raw.split(",") if x.strip()] if _cors_raw else []
+_cors_regex = None if "*" in _cors_origins else (
+    r"^https?://(localhost|127\.0\.0\.1|\[::1\]|10\.\d{1,3}\.\d{1,3}\.\d{1,3}"
+    r"|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(:\d+)?$"
+)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_cors_origins,
+    allow_origin_regex=_cors_regex,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-Api-Key", "X-Creator-Token", "X-View-Mode", "X-Agent-Name"],
+)
 
 WEB_DIR = BUNDLE_DIR / "web"
+
 
 @app.on_event("startup")
 def _startup():
@@ -49,12 +67,20 @@ def _startup():
 
 
 _RATE: dict[str, list[float]] = {}
+_RATE_LAST_PRUNE: float = 0.0
+_RATE_MAX_KEYS = 2000
 
 
 def _rate_ok(bucket: str, ip: str, limit: int, window: int = 3600) -> bool:
-    """简单的内存限流：客户端（非创作者）调用会消耗 AI 额度或写盘的接口时用。"""
-    import time as _t
-    now = _t.time()
+    """带自动过期清理的内存限流：防止公网长期运行时 _RATE 字典无限增长。"""
+    global _RATE_LAST_PRUNE
+    now = time.time()
+    # 定期或超过键数上限时清理过期桶
+    if len(_RATE) > _RATE_MAX_KEYS or (now - _RATE_LAST_PRUNE > 600 and len(_RATE) > 100):
+        _RATE_LAST_PRUNE = now
+        stale = [k for k, v in list(_RATE.items()) if not v or (now - v[-1]) >= window]
+        for k in stale:
+            _RATE.pop(k, None)
     key = f"{bucket}|{ip}"
     hits = [x for x in _RATE.get(key, []) if now - x < window]
     if len(hits) >= limit:
@@ -123,23 +149,18 @@ def _otp_ok(request: Request) -> bool:
 def _creator_authed(request: Request) -> bool:
     if _agent_token_valid(request):
         return True
-    # 开了 OTP（已绑定）：只验 OTP，不再要创作者密码（两道太麻烦）
     if _otp_active():
         return auth.check_token(_token_of(request))
-    # 没开 OTP（本地 EXE / 本地 Python），或 OTP 还没绑定：走创作者密码
     if not auth.is_creator_password_set():
-        # 没设创作者密码时：只有本机直连视为创作者（外网访问一律按客户处理）
         return _is_local_request(request)
     return auth.check_creator_token(_creator_token_of(request))
 
 
 def _can_first_bind_otp(request: Request) -> bool:
-    """首次绑定 OTP：本机直连 / 智能体令牌 / 已用创作者密码解锁。外网客户不能抢先绑定（NAS 上请用部署脚本绑定）。"""
     return _is_local_request(request) or _agent_token_valid(request) or _creator_authed(request)
 
 
 def _is_creator_view(request: Request) -> bool:
-    """创作者身份 + 当前不是“客户展厅视图”（创作者切到客户展厅给客户看时，接口也按客户脱敏）。"""
     if (request.headers.get("x-view-mode") or "").lower() == "client":
         return False
     return _creator_authed(request)
@@ -174,7 +195,6 @@ def _sanitize_for_client(item: dict) -> dict:
 
 
 def _authed(request: Request) -> bool:
-    # OTP 模式未启用，或未绑定，都不挡（绑定流程本身要能走通）；已绑定才校验会话
     if auth.auth_mode() != "otp":
         return True
     if not auth.is_bound():
@@ -203,8 +223,6 @@ def _with_urls(item: dict, relay: dict) -> dict:
 
 @app.middleware("http")
 async def _otp_guard(request: Request, call_next):
-    # 客户展厅（脱敏的浏览 / 搜索 / 以图搜图 / 意向单 / 3 帧图片）无需 OTP，直接打开；
-    # OTP 只在进入创作者工作台时校验（见 _creator_authed）。
     p = request.url.path
     if p == "/mcp" and (auth.mcp_require_auth() or _otp_active()):
         tok = _token_of(request)
@@ -267,7 +285,6 @@ async def creator_setup(request: Request):
 @app.post("/api/creator/unlock")
 async def creator_unlock(request: Request):
     if _otp_active():
-        # OTP 模式不验密码：有 OTP 会话即已解锁
         if auth.check_token(_token_of(request)):
             return {"ok": True, "unlocked": True}
         return JSONResponse({"ok": False, "otp_required": True, "error": "已开启 OTP，请输入 OTP 验证码"}, status_code=401)
@@ -301,7 +318,6 @@ async def creator_change_password(request: Request):
 
 @app.post("/api/creator/lock")
 def creator_lock(request: Request):
-    # 退出创作者：创作者密码会话 + OTP 会话一起作废，下次进入工作台重新验证
     auth.logout(request.cookies.get("linggan_session"))
     resp = JSONResponse({"ok": True, "unlocked": False})
     resp.delete_cookie("linggan_creator")
@@ -317,12 +333,10 @@ def auth_status(request: Request):
 
 @app.post("/api/auth/setup")
 async def auth_setup(request: Request):
-    """初次绑定：未绑定时直接给二维码；已绑定时换绑，必须先登录（验旧码进来的会话）。"""
     if auth.auth_mode() != "otp":
         return {"ok": False, "error": "当前是免 OTP 模式（本地 EXE / 本地运行），不用绑定"}
     if auth.is_bound() and not auth.check_token(_token_of(request)):
         return JSONResponse({"ok": False, "error": "换绑请先用旧 OTP 登录"}, status_code=401)
-    # 客户展厅不用登录就能打开，所以首次绑定要限制来源，防止客户抢先绑定
     if not auth.is_bound() and not _can_first_bind_otp(request):
         return JSONResponse({"ok": False, "error": "首次绑定 OTP 请在 NAS 部署脚本里完成（NAS一键更新.bat），或先用创作者密码解锁"}, status_code=403)
     return {"ok": True, **auth.start_setup()}
@@ -370,6 +384,7 @@ def health(request: Request):
     return {
         "ok": True,
         "service": "linggan-shengtan",
+        "version": "3.4.0",
         "data_dir": str(get_data_dir()) if _authed(request) else "",
         "count": db.count_items(),
         "auth_mode": auth.auth_mode(),
@@ -385,13 +400,11 @@ def health(request: Request):
 
 @app.get("/api/relay")
 def relay_info(request: Request, refresh: bool = False):
-    """返回外网中转域名、DDNS-go 填充候选、MCP 地址与非本机智能体对接配置。"""
     return _req_relay(request, refresh=refresh)
 
 
 @app.post("/api/relay")
 async def relay_save(request: Request):
-    """保存勾选的外网方式（Cloudflare Tunnel / DDNS-go / none）与对应域名。"""
     body = await request.json()
     res = save_relay_settings(body or {})
     if not res.get("ok"):
@@ -490,7 +503,6 @@ async def resolver_config_test(request: Request):
 
 @app.get("/api/temp-video/{token}")
 def serve_temp_video(token: str):
-    """临时完整视频直链（供支持视频流的智能体短期分析，默认 5 分钟自动清理，不永久占盘）。"""
     path = get_temp_video(token)
     if not path:
         return JSONResponse({"ok": False, "error": "临时视频不存在或已过期清理"}, status_code=404)
@@ -508,8 +520,6 @@ def mcp_status_get(limit: int = 50, offset: int = 0, status: str = "", q: str = 
     st["require_auth"] = auth.mcp_require_auth()
     return st
 
-
-# ---------- 多平台智能体接入配置 ----------
 
 def _mcp_client_ctx(request: Request) -> dict:
     from .mcp_clients import addresses, platforms
@@ -531,8 +541,7 @@ async def mcp_clients_config(request: Request):
     from .mcp_clients import build_config, project_root
     body = await request.json() or {}
     ctx = _mcp_client_ctx(request)
-    addr = next((a for a in ctx["addresses"] if a["id"] == body.get("address")), None) or \
-        (next((a for a in ctx["addresses"] if a["id"] == "public"), None) or ctx["addresses"][0])
+    addr = next((a for a in ctx["addresses"] if a["id"] == body.get("address")), None) or         (next((a for a in ctx["addresses"] if a["id"] == "public"), None) or ctx["addresses"][0])
     token = auth.mcp_token()
     tname = str(body.get("token_name") or "").strip()
     if tname:
@@ -555,8 +564,6 @@ async def mcp_clients_token(request: Request):
 def mcp_clients_token_delete(name: str):
     return auth.remove_mcp_client(name)
 
-
-# ---------- 向量模型（文本向量 / 图文向量） ----------
 
 @app.get("/api/vector-config")
 def vector_config_get():
@@ -610,7 +617,7 @@ async def asr_config_save(request: Request):
     for k in ("url", "model", "language"):
         if k in body:
             patch[k] = str(body.get(k) or "").strip()
-    if str(body.get("api_key") or "").strip():          # 留空 = 不改原密钥
+    if str(body.get("api_key") or "").strip():
         patch["api_key"] = str(body["api_key"]).strip()
     if body.get("clear_api_key"):
         patch["api_key"] = ""
@@ -645,7 +652,6 @@ def _image_hits_payload(request: Request, hits: list[dict]) -> list[dict]:
 
 @app.post("/api/image-search")
 async def image_search(request: Request, file: UploadFile | None = File(default=None)):
-    """以图搜图（客户 / 创作者都可用）：上传一张图片，按画面找相似案例。需要配置图文向量服务。"""
     from .vector_memory import clip_available, search_images_by_image, search_images_by_text
     if not _is_creator_view(request) and not _rate_ok("image-search", _client_ip(request), 60):
         return JSONResponse({"ok": False, "error": "搜索太频繁了，请稍后再试"}, status_code=429)
@@ -699,9 +705,8 @@ async def mcp_auth_update(request: Request):
 @app.get("/api/config/backup")
 def config_backup_export():
     from fastapi.responses import Response
-    import time as _time
     payload = backup.export_config_backup()
-    fname = f"linggan-config-backup-{_time.strftime('%Y%m%d-%H%M%S')}.json"
+    fname = f"linggan-config-backup-{time.strftime('%Y%m%d-%H%M%S')}.json"
     return Response(
         content=json.dumps(payload, ensure_ascii=False, indent=2),
         media_type="application/json; charset=utf-8",
@@ -743,6 +748,7 @@ async def autostart_toggle(request: Request):
 def taxonomy():
     return load_taxonomy()
 
+
 @app.get("/api/items")
 def list_items(request: Request, q: str = "", media_type: str = "", l1: str = "", l2: str = "", l3: str = "",
                keywords: str = "", creation_mode: str = "", source_kind: str = "", status: str = "done",
@@ -783,7 +789,6 @@ async def set_plan(item_id: str, request: Request):
 
 @app.post("/api/items/{item_id}/meta")
 async def update_item_meta(item_id: str, request: Request):
-    """创作者 / 智能体补充修改素材字段（含 source_kind、各模型复刻提示词、各软件工作流）。"""
     body = await request.json() or {}
     res = update_item_fields(item_id, body)
     if not res.get("ok"):
@@ -793,7 +798,6 @@ async def update_item_meta(item_id: str, request: Request):
 
 @app.post("/api/items/{item_id}/pack")
 async def item_pack(item_id: str, request: Request):
-    """对内执行包：按目标模型生成复刻提示词 + 按剪辑/修图软件生成 AI 操控工作流。"""
     body = await request.json() or {}
     item = db.get_item(item_id)
     if not item:
@@ -876,7 +880,6 @@ async def create_item(request: Request, file: UploadFile | None = File(default=N
                       platform: str = Form(default=""), creation_mode: str = Form(default=""),
                       ai_model: str = Form(default=""), edit_tool: str = Form(default=""),
                       edit_workflow: str = Form(default=""), source_kind: str = Form(default="")):
-    """丢个灵感：加入“待 MCP 智能体处理”队列。链接先不下载，智能体领取时再解析；上传的文件先抽帧/存原图。"""
     keys = ("note", "title", "theme", "prompt", "l1", "l2", "l3", "keywords", "tags", "editing_technique",
             "voice_tone", "subtitle_style", "sticker_style", "source_url", "author", "platform",
             "creation_mode", "ai_model", "edit_tool", "edit_workflow", "source_kind")
@@ -908,7 +911,6 @@ async def create_item(request: Request, file: UploadFile | None = File(default=N
                         tmp_path = Path(tmp.name)
         if not url_val and tmp_path is None:
             return JSONResponse({"ok": False, "error": "请粘贴链接或上传文件二选一"}, status_code=400)
-        # 网页表单里的“提示词”是原帖自带的原文：一字不改保存为 original_prompt
         if str(meta.get("prompt") or "").strip():
             meta["original_prompt"] = str(meta.pop("prompt")).strip()
             meta["prompt_source"] = meta.get("prompt_source") or "用户提供原文"
@@ -927,7 +929,6 @@ async def create_item(request: Request, file: UploadFile | None = File(default=N
 
 @app.post("/api/ai-search")
 async def ai_search(request: Request):
-    """大白话检索：客户与创作者都可用。本地 AI 只用来解读需求与重排检索结果。"""
     body = await request.json() or {}
     query = str(body.get("query") or "").strip()[:500]
     if not query:
@@ -948,7 +949,6 @@ async def ai_search(request: Request):
 
 @app.get("/api/qr")
 def make_qr(url: str = ""):
-    """为原视频链接生成二维码 PNG，客户手机一扫直接跳 App 看完整原片。"""
     import io
     from fastapi.responses import Response
     if not url or not url.startswith(("http://", "https://")) or len(url) > 2000:
@@ -965,7 +965,6 @@ def make_qr(url: str = ""):
 
 @app.post("/api/proposals")
 async def create_proposal(request: Request):
-    """客户提交推广意向单：每个勾选的案例写需求说明 + 提供的素材文件名（如：这个卡通图配 001.jpg 按…复刻）。"""
     body = await request.json() or {}
     is_creator = _is_creator_view(request)
     if not is_creator and not _rate_ok("proposal", _client_ip(request), 20):
@@ -1001,14 +1000,14 @@ async def proposal_status(pid: str, request: Request):
     rec = proposals.set_status(pid, str(body.get("status") or ""))
     return {"ok": True, "proposal": rec} if rec else JSONResponse({"ok": False, "error": "没找到这张意向单"}, status_code=404)
 
+
 @app.post("/api/admin/rebuild")
 async def rebuild():
     return {"ok": True, **(await run_in_threadpool(db.rebuild_index))}
 
+
 @app.get("/mcp")
 def mcp_discovery(request: Request):
-    """MCP 端点自描述信息（方便远程智能体发现外网中转地址与工具清单）。
-    客户端按 Streamable HTTP 规范用 GET 打开 SSE 流时（Accept: text/event-stream），返回 405 表示本服务不推送服务器事件。"""
     if "text/event-stream" in (request.headers.get("accept") or "").lower():
         return JSONResponse({"error": "此 MCP 服务不提供 SSE 推送，请使用 POST"}, status_code=405, headers={"Allow": "POST"})
     relay = _req_relay(request)
@@ -1035,7 +1034,6 @@ def mcp_discovery(request: Request):
 
 @app.post("/mcp")
 async def mcp_http(request: Request):
-    """Streamable HTTP：POST 一个 JSON-RPC 请求，返回一个 JSON-RPC 响应。"""
     from fastapi.responses import Response
     try:
         body = await request.json()
@@ -1044,7 +1042,7 @@ async def mcp_http(request: Request):
     headers = {str(k).lower(): v for k, v in request.headers.items()}
     label = auth.token_label(_token_of(request))
     if label and not headers.get("x-agent-name"):
-        headers["x-agent-name"] = label          # 平台专用密钥 → 日志里显示平台名
+        headers["x-agent-name"] = label
     scheme = request.url.scheme
     ip = _client_ip(request)
     if isinstance(body, list):
@@ -1052,25 +1050,20 @@ async def mcp_http(request: Request):
         res = [r for r in res if r is not None]
         return res if res else Response(status_code=202)
     out = await run_in_threadpool(handle_one, body, headers, scheme, ip)
-    # 通知（没有 id）按规范返回 202 Accepted、不带正文
     return out if out is not None else Response(status_code=202)
 
 
 def handle_one(req: dict, request_headers: dict | None = None, request_scheme: str = "http", client_ip: str = "") -> dict | None:
-    # 复用 stdio 的处理逻辑（initialize / tools/list / tools/call / ping）
     from .mcp_server import handle
     return handle(req, request_headers=request_headers, request_scheme=request_scheme, client_ip=client_ip, transport="streamable-http")
 
-# 动态静态文件：/files/... 对应当前配置的 data/library（支持工作台切换数据目录立即生效）
+
 ensure_dirs()
-
-
 _SERVABLE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp"}
 
 
 @app.get("/files/{file_path:path}")
 def serve_library_file(file_path: str, request: Request):
-    """只放行图片（3 帧 / 预览图）；meta.json 等元数据一律不对外；原图仅创作者可看。"""
     lib_root = get_library_dir().resolve()
     target = (lib_root / file_path).resolve()
     try:
@@ -1088,6 +1081,7 @@ def serve_library_file(file_path: str, request: Request):
 
 if WEB_DIR.exists():
     app.mount("/", StaticFiles(directory=str(WEB_DIR), html=True), name="web")
+
 
 def _bind_dual_stack_sockets(host: str, port: int) -> list:
     import socket
@@ -1114,7 +1108,7 @@ def _bind_dual_stack_sockets(host: str, port: int) -> list:
 
 
 def run():
-    import argparse, threading, time, uvicorn, webbrowser
+    import argparse, threading, uvicorn, webbrowser
     ap = argparse.ArgumentParser()
     ap.add_argument("--host", default="0.0.0.0")
     ap.add_argument("--port", type=int, default=8080)
@@ -1154,6 +1148,7 @@ def run():
         uvicorn.Server(cfg).run(sockets=sockets)
     else:
         uvicorn.run(app, host=args.host, port=args.port)
+
 
 if __name__ == "__main__":
     run()

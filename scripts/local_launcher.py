@@ -1,12 +1,13 @@
-r"""灵感圣坛 · 本地启动器（Windows 双击 本地启动器.bat 运行）
+"""灵感圣坛 · 本地启动器（Windows 双击 本地启动器.bat 运行）
 
-  1. 正式启动      data\ 素材库，监听 0.0.0.0:8080（局域网 / MCP 可连），自动打开网页
-  2. 测试模式      独立的 data-test\，端口 8090，绝不碰正式素材；只复制 AI / 向量 / 解析配置
-  3. 测试模式+OTP  同上，但模拟 NAS：客户展厅直接打开，进创作者工作台只验 OTP（可本机扫码绑定）
-  4. 跑全部自动测试  tests\test_*.py，结果写到 logs\
-  5. 环境与连通性自检  依赖 / ffmpeg / yt-dlp / OECT 文本与图文向量 / Cobalt
+  1. 正式启动       data\ 素材库，监听 0.0.0.0:8080（局域网 / MCP 可连），自动打开网页
+  2. 测试模式       独立的 data-test\，端口 8090，绝不碰正式素材；只复制 AI / 向量 / 解析配置
+  3. 测试模式+OTP   同上，但模拟 NAS：客户展厅直接打开，进创作者工作台只验 OTP（可本机扫码绑定）
+  4. 跑全部自动测试 tests\test_*.py，结果写到 logs\
+  5. 环境与连通性自检 依赖 / ffmpeg / yt-dlp / 向量服务 / Cobalt（自动读取配置，无硬编码私网 IP）
   6. 停止服务（8080 / 8090）
   7. 清空测试数据（只删 data-test\）
+  8. GitHub 同步（立即同步 / 定时自动同步 / 安全体检）
 不打印任何密钥。
 """
 from __future__ import annotations
@@ -32,12 +33,6 @@ TEST_DATA = ROOT / "data-test"
 LOGS = ROOT / "logs"
 CONFIG = ROOT / "linggan.config.json"
 PORT_MAIN, PORT_TEST = 8080, 8090
-DEFAULTS = {
-    "text_url": "http://192.168.68.200:18767/v1/embeddings",
-    "text_model": "bge-small-zh-v1.5",
-    "clip_url": "http://192.168.68.200:18768",
-    "cobalt": "http://192.168.57.228:9000",
-}
 CREATE_NEW_CONSOLE = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
 
 
@@ -73,6 +68,17 @@ def http(url: str, body: dict | None = None, timeout: float = 8):
             return r.status, json.loads(raw)
         except Exception:
             return r.status, raw[:200].decode("utf-8", "replace")
+
+
+def find_bin(name: str) -> str:
+    hit = shutil.which(name)
+    if hit:
+        return hit
+    for d in (ROOT, ROOT / "bin", ROOT / "dist"):
+        for cand in (d / f"{name}.exe", d / name):
+            if cand.is_file():
+                return str(cand)
+    return ""
 
 
 # ---------------------------------------------------------------- 进程管理
@@ -127,7 +133,6 @@ def start(port: int, data_dir: Path, test: bool, otp: bool = False) -> None:
         cfg_path = data_dir / "linggan.config.json"
         if not cfg_path.exists():
             src = load_cfg()
-            # 只带 AI / 向量 / 链接解析配置；存储路径、外网中转、密码都不带，保证测试数据和正式库完全隔离
             safe = {k: src[k] for k in ("ai", "vector", "resolver") if isinstance(src.get(k), dict)}
             cfg_path.write_text(json.dumps(safe, ensure_ascii=False, indent=2), encoding="utf-8")
         env["LINGGAN_CONFIG_FILE"] = str(cfg_path)
@@ -138,15 +143,15 @@ def start(port: int, data_dir: Path, test: bool, otp: bool = False) -> None:
     if test:
         args.append("--no-minimize")
     subprocess.Popen(args, cwd=str(ROOT), env=env, creationflags=CREATE_NEW_CONSOLE)
-    say(f"  启动中（新窗口）…")
+    say("  启动中（新窗口）…")
     for _ in range(40):
         try:
             code, d = http(f"http://127.0.0.1:{port}/health", timeout=1.5)
             if code == 200:
                 say(f"  ✓ 已启动：素材 {d.get('count', '?')} 条，登录模式 {d.get('auth_mode', '?')}")
-                say(f"    本机   http://127.0.0.1:{port}")
+                say(f"    本机    http://127.0.0.1:{port}")
                 for ip in lan_ips():
-                    say(f"    局域网 http://{ip}:{port}    MCP：http://{ip}:{port}/mcp")
+                    say(f"    局域网  http://{ip}:{port}    MCP：http://{ip}:{port}/mcp")
                 if otp:
                     say("    OTP 模拟：客户展厅直接打开；点「🛠️ 创作者工作台」→ 首次在本机扫码绑定 → 以后只输 OTP")
                 if test:
@@ -162,7 +167,7 @@ def run_tests() -> None:
     LOGS.mkdir(exist_ok=True)
     log = LOGS / f"tests-{time.strftime('%Y%m%d-%H%M%S')}.log"
     files = sorted((ROOT / "tests").glob("test_*.py"))
-    has_ffmpeg = bool(shutil.which("ffmpeg"))
+    has_ffmpeg = bool(find_bin("ffmpeg"))
     env = dict(os.environ, PYTHONIOENCODING="utf-8")
     for k in ("LINGGAN_DATA_DIR", "LINGGAN_CONFIG_FILE", "LINGGAN_AUTH_MODE"):
         env.pop(k, None)
@@ -171,9 +176,9 @@ def run_tests() -> None:
         for f in files:
             if f.name == "test_video_pipeline.py" and not has_ffmpeg:
                 results.append((f.name, "跳过", "没找到 ffmpeg"))
-                say(f"  ⏭  {f.name}：跳过（没找到 ffmpeg）")
+                say(f"  ⏭ {f.name}：跳过（没找到 ffmpeg）")
                 continue
-            say(f"  ▶  {f.name} …")
+            say(f"  ▶ {f.name} …")
             t0 = time.time()
             try:
                 p = subprocess.run([PY, str(f)], cwd=str(ROOT), env=env, capture_output=True, text=True,
@@ -181,22 +186,21 @@ def run_tests() -> None:
                 ok, out = p.returncode == 0, (p.stdout or "") + (p.stderr or "")
             except subprocess.TimeoutExpired:
                 ok, out = False, "超时（>600 秒）"
-            lf.write(f"===== {f.name}  {'PASS' if ok else 'FAIL'}  {time.time() - t0:.1f}s\n{out}\n")
+            lf.write(f"===== {f.name} {'PASS' if ok else 'FAIL'} {time.time() - t0:.1f}s\n{out}\n")
             passed = len(re.findall(r"通过|PASS|OK", out))
             results.append((f.name, "通过" if ok else "失败", f"{time.time() - t0:.0f}s"))
             if ok:
-                say(f"     ✓ 通过（{time.time() - t0:.0f}s，{passed} 组）")
+                say(f"    ✓ 通过（{time.time() - t0:.0f}s，{passed} 组）")
             else:
-                say("     ✗ 失败，最后几行：")
+                say("    ✗ 失败，最后几行：")
                 for line in out.strip().splitlines()[-12:]:
-                    say("       " + line[-200:])
+                    say("      " + line[-200:])
     bad = [r for r in results if r[1] == "失败"]
     say(f"\n  汇总：{len(results) - len(bad)} / {len(results)} 个测试文件未失败。完整日志：{log}")
 
 
 # ---------------------------------------------------------------- 自检
 def _vec_info(obj) -> str:
-    """只报告字段名和维度，不打印向量本身。"""
     if isinstance(obj, dict):
         keys = list(obj.keys())
         for k in ("data", "embeddings", "vectors", "embedding", "vector", "result", "results"):
@@ -205,12 +209,12 @@ def _vec_info(obj) -> str:
                 first = v[0]
                 if isinstance(first, dict):
                     emb = first.get("embedding") or first.get("vector") or []
-                    return f"字段 {k}[].{'embedding' if 'embedding' in first else list(first.keys())}，{len(emb)} 维（顶层字段 {keys}）"
+                    return f"字段 {k}[].{'embedding' if 'embedding' in first else list(first.keys())}，{len(emb)} 维"
                 if isinstance(first, list):
-                    return f"字段 {k}（二维数组），{len(first)} 维（顶层字段 {keys}）"
+                    return f"字段 {k}（二维数组），{len(first)} 维"
                 if isinstance(first, (int, float)):
-                    return f"字段 {k}（一维数组），{len(v)} 维（顶层字段 {keys}）"
-        return f"没认出向量字段，顶层字段 {keys} ← 需要按这个改 app\\vector_memory.py 的 _find_vectors"
+                    return f"字段 {k}（一维数组），{len(v)} 维"
+        return f"没认出向量字段，顶层字段 {keys}"
     if isinstance(obj, list):
         return f"直接返回数组，长度 {len(obj)}"
     return f"非 JSON：{str(obj)[:80]}"
@@ -220,22 +224,30 @@ def selfcheck() -> None:
     say(f"  Python：{sys.version.split()[0]}（{PY}）")
     missing = []
     for mod, pkg in (("fastapi", "fastapi"), ("uvicorn", "uvicorn"), ("requests", "requests"), ("PIL", "Pillow"),
-                     ("multipart", "python-multipart"), ("qrcode", "qrcode"), ("yt_dlp", "yt-dlp")):
+                     ("multipart", "python-multipart"), ("qrcode", "qrcode")):
         try:
             __import__(mod)
         except Exception:
             missing.append(pkg)
-    say("  依赖：" + ("✓ 齐全" if not missing else "✗ 缺 " + ", ".join(missing)))
+    say("  核心依赖：" + ("✓ 齐全" if not missing else "✗ 缺 " + ", ".join(missing)))
     if missing and input("  现在安装 requirements.txt 吗？(Y/n)：").strip().lower() != "n":
         subprocess.call([PY, "-m", "pip", "install", "-r", str(ROOT / "requirements.txt"), "-i", "https://mirrors.aliyun.com/pypi/simple/"])
-    say("  ffmpeg：" + (shutil.which("ffmpeg") or "✗ 没找到（视频抽帧和 test_video_pipeline 需要，装好后放进 PATH）"))
+    say("  ffmpeg：" + (find_bin("ffmpeg") or "✗ 没找到（视频抽帧需要，装好放 PATH 或项目目录）"))
+    ytdlp_bin = find_bin("yt-dlp")
+    if not ytdlp_bin:
+        try:
+            __import__("yt_dlp")
+            ytdlp_bin = "python -m yt_dlp（Python 模块）"
+        except Exception:
+            ytdlp_bin = ""
+    say("  yt-dlp：" + (ytdlp_bin or "✗ 没找到（建议放 yt-dlp.exe 到项目目录或 pip install yt-dlp）"))
 
     cfg = load_cfg()
     vec = cfg.get("vector") or {}
-    text_url = vec.get("text_url") or DEFAULTS["text_url"]
-    model = vec.get("text_model") or DEFAULTS["text_model"]
-    clip = (vec.get("clip_url") or DEFAULTS["clip_url"]).rstrip("/")
-    cobalt = ((cfg.get("resolver") or {}).get("cobalt_api_url") or DEFAULTS["cobalt"]).rstrip("/")
+    text_url = (vec.get("text_url") or os.environ.get("LINGGAN_TEXT_EMBED_URL", "")).strip()
+    model = (vec.get("text_model") or os.environ.get("LINGGAN_TEXT_EMBED_MODEL", "") or "bge-small-zh-v1.5").strip()
+    clip = (vec.get("clip_url") or os.environ.get("LINGGAN_CLIP_URL", "")).strip().rstrip("/")
+    cobalt = ((cfg.get("resolver") or {}).get("cobalt_api_url") or os.environ.get("COBALT_API_URL", "")).strip().rstrip("/")
 
     def check(name, fn):
         try:
@@ -243,25 +255,35 @@ def selfcheck() -> None:
         except Exception as e:
             say(f"  {name}：✗ {type(e).__name__}: {str(e)[:160]}")
 
-    check(f"文本向量 {text_url}", lambda: _vec_info(http(text_url, {"model": model, "input": "测试"})[1]))
-    check(f"图文向量 health {clip}/health", lambda: str(http(f"{clip}/health")[1])[:160])
-    check("图文向量 /embed/text", lambda: _vec_info(http(f"{clip}/embed/text", {"text": "一只猫"})[1]))
+    if text_url:
+        check(f"文本向量 {text_url}", lambda: _vec_info(http(text_url, {"model": model, "input": "测试"})[1]))
+    else:
+        say("  文本向量：未配置（当前走本地 n-gram 零依赖向量，可在设置 → 向量模型填写）")
 
-    def img():
-        from PIL import Image
-        b = io.BytesIO()
-        Image.new("RGB", (64, 64), (240, 160, 30)).save(b, "PNG")
-        return _vec_info(http(f"{clip}/embed/image", {"image_base64": base64.b64encode(b.getvalue()).decode()}, timeout=30)[1])
-    check("图文向量 /embed/image", img)
+    if clip:
+        check(f"图文向量 health {clip}/health", lambda: str(http(f"{clip}/health")[1])[:160])
+        check("图文向量 /embed/text", lambda: _vec_info(http(f"{clip}/embed/text", {"text": "一只猫"})[1]))
 
-    def cob():
-        try:
-            code, d = http(cobalt + "/", timeout=6)
-            return f"HTTP {code} {str(d)[:100]}"
-        except urllib.error.HTTPError as e:   # Cobalt 的 GET / 返回 4xx 也说明路由是通的
-            return f"可达（HTTP {e.code}）"
-    check(f"Cobalt {cobalt}", cob)
-    say("  （OECT 是 68 段、Cobalt 是 57 段：上面任何一个 ✗ URLError/超时，先查本机到该网段的路由）")
+        def img():
+            from PIL import Image
+            b = io.BytesIO()
+            Image.new("RGB", (64, 64), (240, 160, 30)).save(b, "PNG")
+            return _vec_info(http(f"{clip}/embed/image", {"image_base64": base64.b64encode(b.getvalue()).decode()}, timeout=30)[1])
+
+        check("图文向量 /embed/image", img)
+    else:
+        say("  图文向量（CLIP）：未配置（可选，配置后开启以图搜图与相似画面）")
+
+    if cobalt:
+        def cob():
+            try:
+                code, d = http(cobalt + "/", timeout=6)
+                return f"HTTP {code} {str(d)[:100]}"
+            except urllib.error.HTTPError as e:
+                return f"可达（HTTP {e.code}）"
+        check(f"Cobalt {cobalt}", cob)
+    else:
+        say("  Cobalt 解析服务：未配置（可选，可在设置 → 平台视频解析链路填写）")
 
 
 # ---------------------------------------------------------------- 菜单
@@ -271,14 +293,14 @@ def main() -> None:
         say("\n" + "=" * 58)
         say("  灵感圣坛 · 本地启动器")
         say("=" * 58)
-        say(f"  1. 正式启动            data\\ 素材库，端口 {PORT_MAIN}，局域网可访问")
-        say(f"  2. 测试模式启动        独立 data-test\\，端口 {PORT_TEST}，不碰正式素材")
-        say(f"  3. 测试模式 + 模拟 OTP  体验 NAS：展厅免登录，工作台只验 OTP")
+        say(f"  1. 正式启动           data\\ 素材库，端口 {PORT_MAIN}，局域网可访问")
+        say(f"  2. 测试模式启动       独立 data-test\\，端口 {PORT_TEST}，不碰正式素材")
+        say(f"  3. 测试模式 + 模拟 OTP 体验 NAS：展厅免登录，工作台只验 OTP")
         say("  4. 跑全部自动测试")
-        say("  5. 环境与连通性自检（依赖 / ffmpeg / OECT 向量 / Cobalt）")
+        say("  5. 环境与连通性自检（依赖 / ffmpeg / yt-dlp / 向量 / Cobalt）")
         say(f"  6. 停止服务（{PORT_MAIN} / {PORT_TEST}）")
         say("  7. 清空测试数据（只删 data-test\\）")
-        say("  8. GitHub 同步（立即同步 / 定时自动同步）")
+        say("  8. GitHub 同步（立即同步 / 定时自动同步 / 安全体检）")
         say("  0. 退出")
         c = input("请选择：").strip()
         if c == "1":
@@ -303,8 +325,6 @@ def main() -> None:
             subprocess.call([PY, str(ROOT / "scripts" / "git_sync.py")], cwd=str(ROOT))
         elif c in ("0", "q"):
             return
-        else:
-            continue
 
 
 if __name__ == "__main__":

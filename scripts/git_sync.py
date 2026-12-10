@@ -1,16 +1,14 @@
-r"""灵感圣坛 · GitHub 自动同步
+"""灵感圣坛 · GitHub 自动同步（v3.4 安全加固版）
 
 用法：
-  双击 GitHub同步.bat                              菜单
-  python scripts\git_sync.py --once [-m 说明]       同步一次：提交 → 拉取合并 → 推送
-  python scripts\git_sync.py --auto                定时任务用：静默同步，日志写 logs\git-sync.log
+  双击 GitHub同步.bat                       菜单
+  python scripts\git_sync.py --once [-m 说明] 同步一次：提交 → 拉取合并 → 推送
+  python scripts\git_sync.py --auto          定时任务用：静默同步，日志写 logs\git-sync.log
 
 安全：
-  * 提交前自动拦截：配置 / 密钥 / 数据库 / 素材 / 备份 / 日志 / 大文件，以及代码里的 API Key、MCP 密钥、私钥、明文密码。
-    只报告“哪个文件第几行、是什么类型”，绝不打印密钥本身。
-  * 改过的 .py 有语法错误时不提交（定时模式直接跳过，菜单模式会问你）。
-  * 不保存 GitHub 密码或令牌：登录交给 Git for Windows 自带的凭据管理器（第一次推送会弹出浏览器登录）。
-  * 定时模式下，2 分钟内还在改的文件先不提交，等下一轮，避免把改到一半的代码推上去。
+  * 提交前自动拦截：配置 / 密钥 / 数据库 / 素材 / 备份 / 日志 / 虚拟环境 / 大文件，
+    以及代码里的 API Key、MCP 密钥、代理明文账密 URL、私钥、明文密码。
+  * 新增菜单 8：一键体检并清理已被 Git 误追踪的敏感文件（仅移出追踪，不删本地文件）。
 """
 from __future__ import annotations
 
@@ -36,6 +34,7 @@ CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 BLOCK_PATHS = [re.compile(p, re.I) for p in (
     r"(^|/)linggan\.config\.json$", r"(^|/)auth\.json$", r"(^|/)\.env(\..+)?$", r"\.db$", r"\.sqlite3?$",
     r"(^|/)data(-test)?/", r"(^|/)backups/", r"(^|/)logs/", r"(^|/)relay-config/", r"nas_deploy\.local\.json$",
+    r"(^|/)\.venv/", r"(^|/)venv/", r"(^|/)dist/", r"(^|/)build/",
     r"\.(pem|key|p12|pfx|ppk)$", r"(^|/)id_(rsa|ed25519|ecdsa)", r"mcp_audit\.jsonl$", r"cookies?[^/]*\.txt$",
     r"\.(mp4|mov|mkv|avi|flv|zip|7z|rar|tar\.gz|tgz|exe)$",
 )]
@@ -48,6 +47,7 @@ SECRET_PATTERNS = [
     ("私钥", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
     ("密码哈希", re.compile(r"pbkdf2_sha256\$[0-9a-f]{8,}\$")),
     ("Cloudflare 隧道令牌", re.compile(r"eyJhIjoi[A-Za-z0-9+/=]{40,}")),
+    ("代理/URL 明文账号密码", re.compile(r"(?:socks5h?|https?)://[^/\s:@]+:[^/\s@]+@")),
 ]
 PASSWORD_RE = re.compile(r"""(?i)\b(password|passwd|pwd|secret|api_key|apikey|access_token)["']?\s*[:=]\s*["']([^"'\s$<{\[][^"'\s]{5,})["']""")
 
@@ -56,7 +56,6 @@ GIT_BASE = ["-c", "core.quotepath=false", "-c", "i18n.logOutputEncoding=utf-8", 
 AUTO = False
 
 
-# ---------------------------------------------------------------- 基础
 def log(msg: str) -> None:
     line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}"
     if not AUTO:
@@ -112,23 +111,21 @@ def git(*args: str, timeout: int = 300) -> R:
 
 
 def mask(text: str) -> str:
-    """日志里出现的 URL 凭据一律打码。"""
-    return re.sub(r"(https?://)[^@/\s]+@", r"\1***@", text)
+    return re.sub(r"((?:socks5h?|https?)://)[^@/\s]+@", r"\1***@", text)
 
 
 def auth_hint(out: str) -> str:
     o = out.lower()
     if any(k in o for k in ("authentication", "could not read username", "403", "permission", "denied", "terminal prompts disabled")):
-        return ("  → GitHub 登录失效或没有权限：在菜单里选 1 手动同步一次，会弹出浏览器让你登录 GitHub（登录一次后定时同步就能用）。\n"
-                "    确认登录的账号对仓库有写权限。")
+        return (" → GitHub 登录失效或没有权限：在菜单里选 1 手动同步一次，会弹出浏览器让你登录 GitHub（登录一次后定时同步就能用）。\n"
+                "   确认登录的账号对仓库有写权限。")
     if any(k in o for k in ("could not resolve", "timed out", "unable to access", "connection", "超时")):
-        return "  → 连不上 GitHub：检查网络 / 代理（可以 git config --global http.proxy http://127.0.0.1:端口）。"
+        return " → 连不上 GitHub：检查网络 / 代理（可以 git config --global http.proxy http://127.0.0.1:端口）。"
     if "default branch" in o or "src refspec" in o:
-        return "  → 远程默认分支名不一致：到 GitHub 仓库 Settings → General → Default branch 改成 main 后重试。"
+        return " → 远程默认分支名不一致：到 GitHub 仓库 Settings → General → Default branch 改成 main 后重试。"
     return ""
 
 
-# ---------------------------------------------------------------- 提交前检查
 def staged_files() -> list[str]:
     r = git("diff", "--cached", "--name-only", "--diff-filter=ACMR")
     return [x.strip() for x in r.out.splitlines() if x.strip()] if r.ok else []
@@ -145,7 +142,7 @@ def check_paths(files: list[str]) -> list[tuple[str, int, str]]:
         if any(a.search(f) for a in ALLOW_PATHS):
             continue
         if any(b.search(f) for b in BLOCK_PATHS):
-            hits.append((f, 0, "不该上传的文件类型（配置 / 数据 / 密钥 / 素材 / 备份）"))
+            hits.append((f, 0, "不该上传的文件类型（配置 / 数据 / 密钥 / 虚拟环境 / 备份）"))
             continue
         p = ROOT / f
         try:
@@ -205,7 +202,28 @@ def still_editing() -> list[str]:
     return busy
 
 
-# ---------------------------------------------------------------- 同步
+def security_audit() -> None:
+    """菜单 8：检查敏感文件/虚拟环境是否已被 Git 误追踪，支持一键移出索引。"""
+    if not preflight():
+        return
+    r = git("ls-files")
+    if not r.ok:
+        log("✗ 无法读取 Git 追踪列表")
+        return
+    tracked = [x.strip() for x in r.out.splitlines() if x.strip()]
+    bad = check_paths(tracked)
+    if not bad:
+        print("✓ 安全体检通过：没有任何敏感配置、密钥、数据库或虚拟环境被 Git 追踪。")
+        return
+    print(f"⚠ 发现 {len(bad)} 个不该被 Git 追踪的文件（仅显示路径）：")
+    for f, _, reason in bad[:40]:
+        print(f"  - {f}  ({reason})")
+    if yes("把这些文件从 Git 索引移出（本地文件保留不动），并生成一次清理提交", True):
+        for f, _, _ in bad:
+            git("rm", "--cached", "-q", "--", f)
+        print("✓ 已移出 Git 追踪。请执行一次同步（菜单 1）以更新远程仓库。")
+
+
 def preflight() -> str:
     if not GIT:
         log("✗ 没找到 git。请安装 Git for Windows：https://git-scm.com/download/win（装完重新打开窗口）")
@@ -236,7 +254,6 @@ def preflight() -> str:
 
 
 def commit_local(message: str) -> int | None:
-    """返回本次提交的文件数；None 表示被拦截、本次不提交。"""
     if AUTO:
         busy = still_editing()
         if busy:
@@ -250,7 +267,7 @@ def commit_local(message: str) -> int | None:
     if problems:
         log(f"⚠ 发现 {len(problems)} 处可能泄密 / 不该上传的内容（只列位置，不显示内容）：")
         for f, ln, kind in problems[:30]:
-            log(f"   - {f}{':' + str(ln) if ln else ''}  {kind}")
+            log(f"  - {f}{':' + str(ln) if ln else ''} {kind}")
         if AUTO or not yes("把这些文件移出本次提交（文件本身不动），其余照常提交", True):
             git("reset", "-q")
             log("✗ 已取消本次提交，什么都没上传。处理好后再同步（或把文件加进 .gitignore）。")
@@ -265,7 +282,7 @@ def commit_local(message: str) -> int | None:
     if bad:
         log("⚠ 这些 Python 文件有语法错误：")
         for b in bad:
-            log("   - " + b)
+            log("  - " + b)
         if AUTO or not yes("仍然提交", False):
             git("reset", "-q")
             log("✗ 已取消本次提交（避免把跑不起来的代码推上去）")
@@ -288,7 +305,7 @@ def pull(branch: str) -> bool:
             log(h)
         return False
     if not git("rev-parse", "--verify", "-q", f"origin/{branch}").ok:
-        return True   # 远程还没有这个分支，第一次推送时创建
+        return True
     behind = int((git("rev-list", "--count", f"HEAD..origin/{branch}").out or "0").strip() or 0)
     if behind == 0:
         return True
@@ -299,8 +316,8 @@ def pull(branch: str) -> bool:
         git("rebase", "--abort")
         log("✗ 和 GitHub 上的改动冲突，已撤回到同步前的状态（本地代码没丢）。冲突文件：")
         for c in conflicts[:20]:
-            log("   - " + c)
-        log("  → 需要手动合并：用 VS Code 打开项目，执行 git pull --rebase 按提示解决冲突。")
+            log("  - " + c)
+        log(" → 需要手动合并：用 VS Code 打开项目，执行 git pull --rebase 按提示解决冲突。")
         return False
     log("✓ 已合并 GitHub 上的更新")
     return True
@@ -366,7 +383,6 @@ def status() -> None:
     print("\n定时自动同步：" + task_state())
 
 
-# ---------------------------------------------------------------- 定时任务（Windows 任务计划程序）
 def _pythonw() -> str:
     exe = Path(sys.executable)
     w = exe.with_name("pythonw.exe")
@@ -429,9 +445,9 @@ def show_log() -> None:
 
 def menu() -> None:
     while True:
-        print("\n" + "=" * 52)
+        print("\n" + "=" * 54)
         print("  灵感圣坛 · GitHub 同步")
-        print("=" * 52)
+        print("=" * 54)
         print("  1. 立即同步（提交 → 拉取合并 → 推送）")
         print("  2. 只拉取 GitHub 上的更新")
         print("  3. 查看状态（改了什么 / 领先落后 / 最近提交）")
@@ -439,6 +455,7 @@ def menu() -> None:
         print("  5. 关闭定时自动同步")
         print("  6. 查看同步日志")
         print("  7. 设置 / 更换 GitHub 仓库地址")
+        print("  8. 安全体检（检查敏感配置/密钥/虚拟环境是否被 Git 追踪）")
         print("  0. 退出")
         c = input("请选择：").strip()
         if c == "1":
@@ -455,6 +472,8 @@ def menu() -> None:
             show_log()
         elif c == "7":
             set_remote()
+        elif c == "8":
+            security_audit()
         elif c in ("0", "q"):
             return
 

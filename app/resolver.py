@@ -1,7 +1,7 @@
 """平台链接解析路由层（方案一）。
 职责：
 1. 从抖音/小红书复制的分享文案中提取纯 URL；
-2. 根据域名路由到 TikHub API / Cobalt / yt-dlp / 直链；
+2. 根据域名路由到 TikHub API / 内置抖音解析 / Cobalt / yt-dlp / 直链；
 3. 返回临时媒体直链 media_url、封面 cover_url、标题、作者与请求头；
 4. 始终保留原始 source_url 供客户点击或扫码观看原片，绝不永久保存原视频。
 """
@@ -11,16 +11,15 @@ import re
 import shutil
 import sys
 import tempfile
+import threading
 from pathlib import Path
 from urllib.parse import urlparse
 
-import threading
-
 import requests
 
+from .config import PROJECT_ROOT
 from .settings import load_settings, redact_settings, save_settings
 
-# 全角标点（，。！？；：、【】「」『』（）《》…）与中文都不属于 URL
 _FULLWIDTH = "\u3000-\u303f\uff00-\uffef\u2018-\u201f\u2026\u4e00-\u9fff"
 URL_RE = re.compile(r"https?://[^\s<>\x22\x27" + _FULLWIDTH + r"]+")
 _TRAIL = ".,;:!?)]}>'\"，。！？；：、）】》」』…"
@@ -42,19 +41,16 @@ DEFAULT_UA = (
     "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 )
 
-
 _TRACE = threading.local()
 
 
 def _note(msg: str) -> None:
-    """记录本次解析某一步失败的具体原因，最终汇总到素材的 analysis_error，方便排查。"""
     lst = getattr(_TRACE, "notes", None)
     if lst is not None:
         lst.append(str(msg)[:240])
 
 
 def _http_get(url: str, **kw):
-    """单独包一层，测试里可替换。"""
     return requests.get(url, **kw)
 
 
@@ -106,7 +102,7 @@ def _download_proxy_for_url(url: str, force_foreign: bool = False) -> str:
         return ""
     if scope == "all":
         return proxy
-    # foreign_only（默认）：国内站点直连，国外站点走 J4125 代理
+    # foreign_only（默认）：国内站点直连，国外站点走配置的下载代理
     if any(d in host for d in DOMESTIC_HOST_HINTS):
         return ""
     if force_foreign or is_foreign_url(url):
@@ -127,17 +123,24 @@ def proxies_for_download_url(url: str, force_foreign: bool = False) -> dict | No
     return None
 
 
-def get_resolver_status() -> dict:
-    s = redact_settings(load_settings())
-    eff = _resolver_cfg()
-    return {
-        "ok": True,
-        "resolver": s.get("resolver") or {},
-        "ytdlp_available": bool(shutil.which("yt-dlp") or _can_import_ytdlp()),
-        "cobalt_configured": bool(eff["cobalt_api_url"]),
-        "tikhub_configured": bool(eff["tikhub_api_key"]),
-        "download_proxy_configured": bool(eff["download_proxy"]),
-    }
+def _find_ytdlp_bin() -> str | None:
+    """查找外置 yt-dlp / yt-dlp.exe：环境变量 -> PATH -> 程序/项目目录 -> bin/。"""
+    env_bin = os.environ.get("LINGGAN_YTDLP", "").strip()
+    if env_bin and Path(env_bin).is_file():
+        return env_bin
+    hit = shutil.which("yt-dlp")
+    if hit:
+        return hit
+    search_dirs = [PROJECT_ROOT, PROJECT_ROOT / "bin"]
+    if getattr(sys, "frozen", False):
+        exe_dir = Path(sys.executable).resolve().parent
+        search_dirs = [exe_dir, exe_dir / "bin"] + search_dirs
+    for d in search_dirs:
+        for name in ("yt-dlp.exe", "yt-dlp"):
+            cand = d / name
+            if cand.is_file():
+                return str(cand)
+    return None
 
 
 def _can_import_ytdlp() -> bool:
@@ -146,6 +149,29 @@ def _can_import_ytdlp() -> bool:
         return True
     except Exception:
         return False
+
+
+def _ytdlp_base_cmd() -> list[str] | None:
+    """优先调用外置 yt-dlp 可执行文件；非冻结 Python 环境才回退到 python -m yt_dlp。"""
+    exe = _find_ytdlp_bin()
+    if exe:
+        return [exe]
+    if not getattr(sys, "frozen", False) and _can_import_ytdlp():
+        return [sys.executable, "-m", "yt_dlp"]
+    return None
+
+
+def get_resolver_status() -> dict:
+    s = redact_settings(load_settings())
+    eff = _resolver_cfg()
+    return {
+        "ok": True,
+        "resolver": s.get("resolver") or {},
+        "ytdlp_available": bool(_ytdlp_base_cmd()),
+        "cobalt_configured": bool(eff["cobalt_api_url"]),
+        "tikhub_configured": bool(eff["tikhub_api_key"]),
+        "download_proxy_configured": bool(eff["download_proxy"]),
+    }
 
 
 def update_resolver_settings(payload: dict) -> dict:
@@ -219,7 +245,7 @@ def _try_cobalt(url: str) -> dict | None:
     if not api:
         return None
     headers = {"Accept": "application/json", "Content-Type": "application/json"}
-    # 兼容 Cobalt v10 (POST /) 与 v7 (POST /api/json)，局域网 J4125 直连不走代理
+    # 兼容 Cobalt v10 (POST /) 与 v7 (POST /api/json)，局域网实例直连不走代理
     for endpoint, payload in (
         (f"{api}/", {"url": url, "videoQuality": "720"}),
         (f"{api}/api/json", {"url": url, "vQuality": "720"}),
@@ -306,27 +332,26 @@ def _try_tikhub(url: str) -> dict | None:
     return None
 
 
-def _ytdlp_base_cmd() -> list[str]:
-    exe = shutil.which("yt-dlp")
-    return [exe] if exe else [sys.executable, "-m", "yt_dlp"]
-
-
 def download_with_ytdlp(url: str, max_mb: int = 150, timeout: int = 240) -> Path | None:
-    """让 yt-dlp 直接把视频下载到临时目录（处理 B 站音视频分离、X 的 m3u8 等情况），返回文件路径；失败返回 None。"""
+    """让 yt-dlp 直接把视频下载到临时目录，返回文件路径；失败返回 None。"""
     import subprocess
+    base_cmd = _ytdlp_base_cmd()
+    if not base_cmd:
+        _note("未找到 yt-dlp（请安装 yt-dlp 或将 yt-dlp.exe 放到程序目录）")
+        return None
     tmp_dir = Path(tempfile.mkdtemp(prefix="linggan-dl-"))
-    cmd = [*_ytdlp_base_cmd(), "--no-warnings", "--no-playlist", "--max-filesize", f"{max_mb}M",
+    cmd = [*base_cmd, "--no-warnings", "--no-playlist", "--max-filesize", f"{max_mb}M",
            "-f", "b[height<=720][protocol^=http]/bv*[height<=720]+ba/b[height<=720]/b",
            "--merge-output-format", "mp4", "-o", str(tmp_dir / "media.%(ext)s"), url]
     cookies = _resolver_cfg()["ytdlp_cookies_file"]
     if cookies and os.path.exists(cookies):
-        cmd[1:1] = ["--cookies", cookies]
+        cmd[len(base_cmd):len(base_cmd)] = ["--cookies", cookies]
     dl_proxy = _download_proxy_for_url(url)
     if dl_proxy:
-        cmd[1:1] = ["--proxy", dl_proxy]
+        cmd[len(base_cmd):len(base_cmd)] = ["--proxy", dl_proxy]
     try:
         from .frames import _find_bin
-        cmd[1:1] = ["--ffmpeg-location", _find_bin("ffmpeg")]
+        cmd[len(base_cmd):len(base_cmd)] = ["--ffmpeg-location", _find_bin("ffmpeg")]
     except Exception:
         pass
     try:
@@ -342,8 +367,10 @@ def download_with_ytdlp(url: str, max_mb: int = 150, timeout: int = 240) -> Path
 
 def _try_ytdlp(url: str) -> dict | None:
     import subprocess
-    exe = shutil.which("yt-dlp")
-    base_cmd = [exe] if exe else [sys.executable, "-m", "yt_dlp"]
+    base_cmd = _ytdlp_base_cmd()
+    if not base_cmd:
+        _note("未找到 yt-dlp（请安装 yt-dlp 或将 yt-dlp.exe 放到程序目录）")
+        return None
     cmd = [*base_cmd, "--no-warnings", "--dump-single-json", "-f", "best[height<=720]/best", url]
     cookies = _resolver_cfg()["ytdlp_cookies_file"]
     if cookies and os.path.exists(cookies):
@@ -395,8 +422,6 @@ def _douyin_id(url: str) -> str:
 
 
 def _try_douyin_share(url: str) -> dict | None:
-    """抖音免密钥解析（实验性）：短链跳转拿作品 ID → 读 iesdouyin 分享页里的 _ROUTER_DATA → 无水印播放地址/封面/文案。
-    抖音页面结构变化或风控时会失败，失败原因写入解析记录。"""
     host = (urlparse(url).netloc or "").lower()
     if "douyin" not in host:
         return None
@@ -433,8 +458,7 @@ def _try_douyin_share(url: str) -> dict | None:
         images = info.get("images") or []
         if not media_url and images:
             media_url = ((images[0] or {}).get("url_list") or [""])[0]
-        cover = ((video.get("cover") or {}).get("url_list") or [""])[0] or \
-            ((video.get("origin_cover") or {}).get("url_list") or [""])[0]
+        cover = ((video.get("cover") or {}).get("url_list") or [""])[0] or                 ((video.get("origin_cover") or {}).get("url_list") or [""])[0]
         desc = str(info.get("desc") or "").strip()
         if not media_url and not cover:
             _note("抖音内置解析：没找到播放地址和封面")
@@ -449,7 +473,6 @@ def _try_douyin_share(url: str) -> dict | None:
 
 
 def resolve_url(raw_url: str) -> dict:
-    """按平台依次尝试各解析器；每一步失败原因记在 resolver_trace，下载失败时一并写进素材的 analysis_error。"""
     _TRACE.notes = []
     try:
         res = _resolve(raw_url)
@@ -482,8 +505,7 @@ def _resolve(raw_url: str) -> dict:
         return base
 
     if any(p in host for p in SHORT_PLATFORMS):
-        chain = (_try_tikhub, _try_douyin_share, _try_cobalt, _try_ytdlp) if "douyin" in host else \
-            (_try_tikhub, _try_cobalt, _try_ytdlp)
+        chain = (_try_tikhub, _try_douyin_share, _try_cobalt, _try_ytdlp) if "douyin" in host else                 (_try_tikhub, _try_cobalt, _try_ytdlp)
         for fn in chain:
             res = fn(clean_url)
             if res:
