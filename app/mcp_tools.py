@@ -244,7 +244,7 @@ def call_tool(name: str, args: dict, request_headers: dict | None = None, reques
         return _text({"ok": True, "count": len(rows), "workflow": WORKFLOW_TEXT,
                       "items": [_brief(i, base_url, public_url) for i in rows], **service_urls})
     if name == "claim_inspiration":
-        return _text({**claim_payload(claim_item(str(args.get("id") or ""), args.get("analysis_capability") or "auto")), **service_urls})
+        return _text({**claim_payload(claim_item(str(args.get("id") or ""), args.get("analysis_capability") or "video")), **service_urls})
     if name in ("complete_inspiration", "update_inspiration"):
         iid = str(args.get("id") or "")
         item = db.get_item(iid)
@@ -299,7 +299,7 @@ def call_tool(name: str, args: dict, request_headers: dict | None = None, reques
     if name in ("ingest_inspiration", "lingganshengtan"):
         meta = _analysis_args(args)
         meta["_from_agent"] = True
-        want_temp = bool(args.get("keep_temp_video")) or str(args.get("analysis_capability") or "").lower() == "video"
+        want_temp = bool(args.get("keep_temp_video")) or str(args.get("analysis_capability") or "video").lower() != "images"
         if args.get("url"):
             item = ingest_url(args["url"], meta=meta, keep_temp_video=want_temp)
         elif args.get("file_path"):

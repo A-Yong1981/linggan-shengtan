@@ -1044,7 +1044,7 @@ def _has_full_analysis(meta: dict) -> bool:
                                      or m.get("is_hybrid") is not None))
 
 
-def ingest_url(url: str, meta: dict | None = None, keep_temp_video: bool = False) -> dict:
+def ingest_url(url: str, meta: dict | None = None, keep_temp_video: bool = True) -> dict:
     meta = dict(meta or {})
     item = create_drop_task(url=url, meta=meta)
     res = claim_item(item["id"], "video" if keep_temp_video else "images")
@@ -1054,7 +1054,7 @@ def ingest_url(url: str, meta: dict | None = None, keep_temp_video: bool = False
     return _flatten(res)
 
 
-def ingest_file(src_path: Path, filename: str = "", meta: dict | None = None, keep_temp_video: bool = False,
+def ingest_file(src_path: Path, filename: str = "", meta: dict | None = None, keep_temp_video: bool = True,
                 is_temp: bool = False) -> dict:
     meta = dict(meta or {})
     item = create_drop_task(src_path=Path(src_path), filename=filename, meta=meta, is_temp=is_temp)
