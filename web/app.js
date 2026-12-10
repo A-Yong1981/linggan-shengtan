@@ -1885,7 +1885,7 @@ function renderTrendsGrid(itemsArr, updatedAt, note, activePlat, platforms, summ
     const src = safeUrl(it.source_url);
     const inCart = selectedCart.has(it.id);
     return `<div class="card" style="cursor:default">
-      ${cover ? `<img src="${escHtml(cover)}" loading="lazy" style="height:165px" onerror="this.style.display='none'">` : ''}
+      ${cover ? `<img src="${escHtml(cover)}" loading="lazy" referrerpolicy="no-referrer" style="height:165px" onerror="this.onerror=null;this.style.opacity='0.15'">` : ''}
       <span class="media-badge">🔥 ${escHtml(it.hot_value || ('TOP '+(idx+1)))}</span>
       <div class="body">
         <h3 style="font-size:14px;margin:0 0 6px">${escHtml(it.title || '热门参考')}</h3>
