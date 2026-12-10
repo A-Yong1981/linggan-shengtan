@@ -1,37 +1,134 @@
-"""语音转写（可选）：领取实拍视频时自动把口播 / 原声转成带时间点的文字，交给智能体拆配音文案和叙事结构。
-
-引擎（设置 → 🎙️ 语音转写，或环境变量）：
-  * openai_compat：任何 OpenAI 兼容的 /v1/audio/transcriptions 服务（局域网自建 Whisper / SenseVoice、
-    硅基流动、OpenAI 等）。设置里填 url（完整到 /audio/transcriptions）、model、api_key（可空）。
-  * faster_whisper：本机装了 faster-whisper（pip install faster-whisper）时本地推理，首次使用会下载模型。
-  * auto（默认）：填了 url 用 openai_compat；否则本机有 faster-whisper 就用它；都没有就跳过。
-  * none：不转写。
-转写失败或没配置时不影响入库：智能体会在拆解里把“听不到”的部分标为（推断）。
-临时音频用完即删，不留在素材库。
-"""
+"""语音转写（v3.5）：集成硅基流动 / Groq 预设、模型拉取自动筛选、真实测速与独立代理配置。"""
 from __future__ import annotations
 
+import io
 import os
+import struct
 import tempfile
+import time
+import wave
 from pathlib import Path
+from typing import Any
 
 from .frames import extract_audio_wav
 from .settings import load_settings
 
 MAX_SECONDS = 600
 
+ASR_PLATFORMS: list[dict[str, Any]] = [
+    {
+        "id": "siliconflow",
+        "label": "硅基流动 SiliconFlow（国内直连 · SenseVoiceSmall）",
+        "url": "https://api.siliconflow.cn/v1/audio/transcriptions",
+        "models_url": "https://api.siliconflow.cn/v1/models",
+        "default_model": "FunAudioLLM/SenseVoiceSmall",
+        "preset_models": ["FunAudioLLM/SenseVoiceSmall", "TeleAI/TeleSpeechASR"],
+        "needs_proxy_hint": False,
+        "console_url": "https://cloud.siliconflow.cn/account/ak",
+    },
+    {
+        "id": "groq",
+        "label": "Groq（免费额度大 · Whisper-v3-Turbo · 需代理）",
+        "url": "https://api.groq.com/openai/v1/audio/transcriptions",
+        "models_url": "https://api.groq.com/openai/v1/models",
+        "default_model": "whisper-large-v3-turbo",
+        "preset_models": ["whisper-large-v3-turbo", "whisper-large-v3", "distil-whisper-large-v3-en"],
+        "needs_proxy_hint": True,
+        "console_url": "https://console.groq.com/keys",
+    },
+    {
+        "id": "custom",
+        "label": "自定义 OpenAI 兼容接口（局域网 / 其他平台）",
+        "url": "",
+        "models_url": "",
+        "default_model": "whisper-1",
+        "preset_models": ["whisper-1", "SenseVoiceSmall"],
+        "needs_proxy_hint": False,
+        "console_url": "",
+    },
+]
 
-def asr_cfg() -> dict:
-    st = load_settings().get("asr") or {}
+_ASR_MODEL_KEYWORDS = (
+    "whisper", "sensevoice", "asr", "speech", "transcri", "audio", "paraformer", "funasr", "stt",
+)
+
+
+def _platform_meta(pid: str) -> dict[str, Any]:
+    for p in ASR_PLATFORMS:
+        if p["id"] == pid:
+            return p
+    return ASR_PLATFORMS[-1]
+
+
+def asr_cfg(override: dict | None = None) -> dict:
+    st = dict(load_settings().get("asr") or {})
     env = os.environ
+    ov = dict(override or {})
+
+    platform = str(ov.get("platform") if "platform" in ov else (env.get("LINGGAN_ASR_PLATFORM") or st.get("platform") or "")).strip().lower()
+    meta = _platform_meta(platform) if platform else {}
+
+    provider = str(ov.get("provider") if "provider" in ov else (env.get("LINGGAN_ASR_PROVIDER") or st.get("provider") or "auto")).strip().lower()
+    url = str(ov.get("url") if "url" in ov else (env.get("LINGGAN_ASR_URL") or st.get("url") or "")).strip()
+    if not url and meta.get("url"):
+        url = meta["url"]
+
+    model = str(ov.get("model") if "model" in ov else (env.get("LINGGAN_ASR_MODEL") or st.get("model") or "")).strip()
+    if not model and meta.get("default_model"):
+        model = meta["default_model"]
+
+    saved_key = (env.get("LINGGAN_ASR_API_KEY") or st.get("api_key") or "").strip()
+    ov_key = str(ov.get("api_key") or "").strip() if "api_key" in ov else ""
+    api_key = saved_key if (not ov_key or ov_key == "******") else ov_key
+
+    proxy_mode = str(ov.get("proxy_mode") if "proxy_mode" in ov else (env.get("LINGGAN_ASR_PROXY_MODE") or st.get("proxy_mode") or "system")).strip().lower()
+    if proxy_mode not in ("none", "system", "custom"):
+        proxy_mode = "system"
+    proxy_url = str(ov.get("proxy_url") if "proxy_url" in ov else (env.get("LINGGAN_ASR_PROXY_URL") or st.get("proxy_url") or "")).strip()
+
     return {
-        "provider": (env.get("LINGGAN_ASR_PROVIDER") or st.get("provider") or "auto").strip().lower(),
-        "url": (env.get("LINGGAN_ASR_URL") or st.get("url") or "").strip(),
-        "model": (env.get("LINGGAN_ASR_MODEL") or st.get("model") or "").strip(),
-        "api_key": (env.get("LINGGAN_ASR_API_KEY") or st.get("api_key") or "").strip(),
-        "language": (st.get("language") or "zh").strip(),
+        "platform": platform,
+        "provider": provider,
+        "url": url,
+        "model": model,
+        "api_key": api_key,
+        "language": str(ov.get("language") if "language" in ov else (st.get("language") or "zh")).strip(),
         "timeout": float(st.get("timeout") or 120),
+        "proxy_mode": proxy_mode,
+        "proxy_url": proxy_url,
     }
+
+
+def _asr_proxies(c: dict) -> dict | None:
+    mode = c.get("proxy_mode", "system")
+    if mode == "none":
+        return {"http": None, "https": None}
+    if mode == "custom" and c.get("proxy_url"):
+        p = c["proxy_url"]
+        return {"http": p, "https": p}
+    return None
+
+
+def _models_url_of(c: dict) -> str:
+    meta = _platform_meta(c.get("platform", ""))
+    if meta.get("models_url"):
+        return meta["models_url"]
+    u = (c.get("url") or "").strip().rstrip("/")
+    if not u:
+        return ""
+    for suffix in ("/audio/transcriptions", "/audio/translations"):
+        if u.endswith(suffix):
+            return u[: -len(suffix)] + "/models"
+    if "/v1/" in u:
+        return u.split("/v1/", 1)[0] + "/v1/models"
+    return ""
+
+
+def _is_asr_model(model_id: str) -> bool:
+    low = (model_id or "").lower()
+    if any(bad in low for bad in ("tts", "embed", "rerank", "image", "flux", "sdxl", "video")):
+        return False
+    return any(k in low for k in _ASR_MODEL_KEYWORDS)
 
 
 def _has_faster_whisper() -> bool:
@@ -42,8 +139,8 @@ def _has_faster_whisper() -> bool:
         return False
 
 
-def engine() -> str:
-    c = asr_cfg()
+def engine(override: dict | None = None) -> str:
+    c = asr_cfg(override)
     p = c["provider"]
     if p == "none":
         return ""
@@ -56,14 +153,65 @@ def engine() -> str:
     return "faster_whisper" if _has_faster_whisper() else ""
 
 
+def _silent_wav_bytes(duration_sec: float = 0.5, sample_rate: int = 16000) -> bytes:
+    """生成 0.5 秒 16k 单声道静音 WAV，用于真实接口测速与鉴权校验（无需 ffmpeg）。"""
+    buf = io.BytesIO()
+    n_frames = int(sample_rate * duration_sec)
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(struct.pack("<" + "h" * n_frames, *([0] * n_frames)))
+    return buf.getvalue()
+
+
+def fetch_asr_models(override: dict | None = None) -> dict:
+    """从平台拉取模型列表并自动筛选出语音转写（ASR）模型。"""
+    import requests
+    c = asr_cfg(override)
+    meta = _platform_meta(c.get("platform", ""))
+    presets = list(meta.get("preset_models") or ["whisper-1"])
+    murl = _models_url_of(c)
+    if not murl:
+        return {"ok": True, "models": presets, "total_fetched": 0, "note": "未识别到 /models 地址，已返回预设模型"}
+
+    headers = {"Authorization": f"Bearer {c['api_key']}"} if c["api_key"] else {}
+    t0 = time.monotonic()
+    try:
+        r = requests.get(murl, headers=headers, proxies=_asr_proxies(c), timeout=20)
+        ms = int((time.monotonic() - t0) * 1000)
+        if r.status_code in (401, 403):
+            return {"ok": False, "latency_ms": ms, "error": f"API Key 无效或无权限（HTTP {r.status_code}）", "models": presets}
+        if r.status_code != 200:
+            return {"ok": True, "latency_ms": ms, "models": presets, "note": f"接口返回 HTTP {r.status_code}，已回退到预设模型"}
+        data = r.json()
+        raw_list = data.get("data") if isinstance(data, dict) else (data if isinstance(data, list) else [])
+        all_ids = [str(x.get("id") if isinstance(x, dict) else x).strip() for x in (raw_list or []) if x]
+        filtered = [m for m in all_ids if _is_asr_model(m)]
+        ordered = [m for m in presets if m in filtered] + [m for m in filtered if m not in presets]
+        if not ordered:
+            ordered = presets
+            return {"ok": True, "latency_ms": ms, "models": ordered, "total_fetched": len(all_ids),
+                    "note": f"共拉取 {len(all_ids)} 个模型，未匹配到语音转写关键词，已显示预设模型"}
+        return {"ok": True, "latency_ms": ms, "models": ordered, "total_fetched": len(all_ids),
+                "note": f"从 {len(all_ids)} 个模型中自动筛选出 {len(ordered)} 个转写模型（{ms}ms）"}
+    except Exception as e:
+        ms = int((time.monotonic() - t0) * 1000)
+        return {"ok": False, "latency_ms": ms, "error": f"拉取失败：{type(e).__name__}: {str(e)[:180]}", "models": presets}
+
+
 def _openai_compat(wav: Path, c: dict) -> list[dict]:
     import requests
     headers = {"Authorization": f"Bearer {c['api_key']}"} if c["api_key"] else {}
     data = {"model": c["model"] or "whisper-1", "response_format": "verbose_json", "language": c["language"],
             "timestamp_granularities[]": "segment"}
     with open(wav, "rb") as f:
-        r = requests.post(c["url"], headers=headers, data=data, files={"file": ("audio.wav", f, "audio/wav")},
-                          timeout=c["timeout"])
+        r = requests.post(
+            c["url"], headers=headers, data=data,
+            files={"file": ("audio.wav", f, "audio/wav")},
+            proxies=_asr_proxies(c),
+            timeout=c["timeout"],
+        )
     r.raise_for_status()
     try:
         j = r.json()
@@ -115,20 +263,51 @@ def transcribe_video(video_path: Path, duration: float = 0) -> dict:
         wav.unlink(missing_ok=True)
 
 
-def test_asr() -> dict:
-    eng = engine()
-    c = asr_cfg()
-    out = {"ok": bool(eng), "engine": eng or "未启用", "provider": c["provider"], "url": c["url"], "model": c["model"],
-           "faster_whisper_installed": _has_faster_whisper()}
+def test_asr(override: dict | None = None) -> dict:
+    """真实测速与连通性测试：发送 0.5 秒静音 WAV 验证 API Key、代理与端到端延迟。"""
+    eng = engine(override)
+    c = asr_cfg(override)
+    out: dict[str, Any] = {
+        "ok": bool(eng),
+        "engine": eng or "未启用",
+        "platform": c["platform"],
+        "provider": c["provider"],
+        "url": c["url"],
+        "model": c["model"],
+        "faster_whisper_installed": _has_faster_whisper(),
+    }
     if eng == "openai_compat":
         import requests
+        headers = {"Authorization": f"Bearer {c['api_key']}"} if c["api_key"] else {}
+        wav_bytes = _silent_wav_bytes(0.5)
+        t0 = time.monotonic()
         try:
-            r = requests.get(c["url"].rsplit("/audio/", 1)[0] + "/models", timeout=8,
-                             headers={"Authorization": f"Bearer {c['api_key']}"} if c["api_key"] else {})
-            out["reachable"] = r.status_code < 500
-            out["status"] = r.status_code
+            r = requests.post(
+                c["url"],
+                headers=headers,
+                data={"model": c["model"] or "whisper-1", "language": c["language"] or "zh"},
+                files={"file": ("ping.wav", io.BytesIO(wav_bytes), "audio/wav")},
+                proxies=_asr_proxies(c),
+                timeout=25,
+            )
+            ms = int((time.monotonic() - t0) * 1000)
+            out["latency_ms"] = ms
+            out["http_status"] = r.status_code
+            if r.status_code == 200:
+                out["ok"] = True
+                out["reachable"] = True
+                out["message"] = f"测速通过（{ms}ms，模型 {c['model']}）"
+            elif r.status_code in (401, 403):
+                out["ok"] = False
+                out["reachable"] = True
+                out["error"] = f"API Key 无效或无权限（HTTP {r.status_code}，{ms}ms）"
+            else:
+                out["ok"] = False
+                out["reachable"] = True
+                out["error"] = f"接口返回 HTTP {r.status_code}（{ms}ms）：{(r.text or '')[:140]}"
         except Exception as e:
+            out["latency_ms"] = int((time.monotonic() - t0) * 1000)
             out["ok"] = False
             out["reachable"] = False
-            out["error"] = f"{type(e).__name__}: {str(e)[:160]}"
+            out["error"] = f"连接失败（请检查网络或代理设置）：{type(e).__name__}: {str(e)[:160]}"
     return out
