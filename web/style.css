@@ -310,3 +310,7 @@ body.portrait-mode #grid .card-footer-actions{font-size:12px}
   body.portrait-mode #grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
   body.portrait-mode #grid .card .theme{display:none}
 }
+
+/* v3.7.16 MCP JSON 配置框 */
+.mcp-json-box{margin-bottom:10px;border-color:#c7d2fe !important;background:#f8faff}
+.mcp-json-pre{max-height:320px;overflow:auto;white-space:pre;font-size:12px;line-height:1.5;background:#0f172a;color:#e2e8f0;padding:10px 12px;border-radius:8px;margin:6px 0}

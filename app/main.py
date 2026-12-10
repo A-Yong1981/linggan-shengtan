@@ -572,6 +572,24 @@ async def mcp_clients_config(request: Request):
     return {"ok": True, **cfg, "address": addr, "token_name": tname or "主密钥"}
 
 
+@app.post("/api/mcp-clients/universal")
+async def mcp_clients_universal(request: Request):
+    """设置页 MCP JSON 配置框：标准 mcpServers JSON + 给智能体看的自助配置 JSON（含各客户端格式）。"""
+    from .mcp_clients import build_universal
+    body = await request.json() or {}
+    ctx = _mcp_client_ctx(request)
+    addr = next((a for a in ctx["addresses"] if a["id"] == body.get("address")), None) or \
+        (next((a for a in ctx["addresses"] if a["id"] == "public"), None) or ctx["addresses"][0])
+    token = auth.mcp_token()
+    tname = str(body.get("token_name") or "").strip()
+    if tname:
+        hit = next((c for c in auth.mcp_clients() if c["name"] == tname), None)
+        if hit:
+            token = hit["token"]
+    u = build_universal(f"{addr['base']}/mcp", token=token, require_auth=auth.mcp_require_auth())
+    return {"ok": True, **u, "address": addr, "token_name": tname or "主密钥", "mcp_url": f"{addr['base']}/mcp"}
+
+
 @app.post("/api/mcp-clients/token")
 async def mcp_clients_token(request: Request):
     body = await request.json() or {}

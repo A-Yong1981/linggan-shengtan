@@ -508,6 +508,7 @@ async function loadRelay(refresh=false){
       <p style="margin:4px 0;color:#64748b">${escHtml((d.auth && d.auth.mcp_note) || '')}</p>
       <div id="mcpClientBox"></div>
     `;
+    loadMcpClients();
   }catch(e){}
 }
 function pickDdnsDomain(url){
@@ -661,7 +662,18 @@ async function loadMcpClients(){
   if(!d.ok){ box.innerHTML=''; return; }
   mcpClientsInfo = d;
   const prev = {p: document.getElementById('mcpPlatform')?.value, a: document.getElementById('mcpAddress')?.value, t: document.getElementById('mcpTokenSel')?.value};
-  box.innerHTML = `<div class="client-cfg">
+  box.innerHTML = `<div class="client-cfg mcp-json-box">
+      <b>🧾 MCP JSON 配置（一键复制即可用）</b>
+      <div class="log-tabs" style="margin:8px 0 4px">
+        <button type="button" id="mjTabStd" class="on" onclick="switchMcpJson('std')">通用 JSON · 直接粘贴到客户端</button>
+        <button type="button" id="mjTabAgent" onclick="switchMcpJson('agent')">智能体自助配置 JSON · 发给智能体</button>
+      </div>
+      <p class="muted" id="mcpJsonTip" style="margin:4px 0"></p>
+      <pre id="mcpJsonText" class="cfg-pre mcp-json-pre">生成中…</pre>
+      <div class="set-row"><button type="button" class="set-btn primary" onclick="copyMcpJson()">📋 一键复制 JSON</button>
+        <span id="mcpJsonMsg" class="muted"></span></div>
+    </div>
+    <div class="client-cfg">
       <b>🔌 智能体接入配置（按平台自动生成，可接入多个平台）</b>
       <div class="set-row" style="margin-top:6px">
         <label>平台 <select id="mcpPlatform" onchange="renderMcpClientConfig()">${(d.platforms||[]).map(p=>`<option value="${escHtml(p.id)}">${escHtml(p.name)}</option>`).join('')}</select></label>
@@ -691,6 +703,7 @@ async function renderMcpClientConfig(){
   document.getElementById('mcpCfgFile').textContent = `写到：${d.file}　｜　MCP 地址：${d.mcp_url}　｜　密钥：${d.uses_token ? d.token_name : '不需要'}`;
   document.getElementById('mcpCfgText').textContent = d.config;
   document.getElementById('mcpCfgNote').textContent = [d.note, (d.address||{}).note, d.after].filter(Boolean).join(' ');
+  renderMcpJson();
 }
 async function createPlatformToken(){
   const sel = document.getElementById('mcpPlatform');
@@ -2171,3 +2184,35 @@ function togglePortraitMode(){
   try{ localStorage.setItem('linggan_portrait_mode', on ? '1' : '0'); }catch(_){}
 }
 try{ applyPortraitMode(localStorage.getItem('linggan_portrait_mode') === '1'); }catch(_){}
+
+
+// ---------- MCP JSON 配置框（v3.7.16）----------
+let mcpJsonData = null, mcpJsonTab = 'std';
+async function renderMcpJson(){
+  const pre = document.getElementById('mcpJsonText'); if(!pre) return;
+  const body = {address: document.getElementById('mcpAddress')?.value || '', token_name: document.getElementById('mcpTokenSel')?.value || ''};
+  try{
+    const d = await (await fetch('/api/mcp-clients/universal', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)})).json();
+    if(!d.ok){ pre.textContent = d.error || '生成失败'; return; }
+    mcpJsonData = d;
+  }catch(e){ pre.textContent = '生成失败：' + e; return; }
+  switchMcpJson(mcpJsonTab);
+}
+function switchMcpJson(tab){
+  mcpJsonTab = tab;
+  document.getElementById('mjTabStd')?.classList.toggle('on', tab==='std');
+  document.getElementById('mjTabAgent')?.classList.toggle('on', tab==='agent');
+  const pre = document.getElementById('mcpJsonText'), tip = document.getElementById('mcpJsonTip');
+  if(!pre || !mcpJsonData) return;
+  const obj = tab==='std' ? mcpJsonData.standard : mcpJsonData.agent;
+  pre.textContent = JSON.stringify(obj, null, 2);
+  const where = `地址：${mcpJsonData.mcp_url} ｜ 密钥：${mcpJsonData.token_name}（在上面“智能体在哪 / 密钥”里切换）`;
+  if(tip) tip.textContent = (tab==='std'
+    ? '标准 mcpServers 格式：Cursor、Trae、Cherry Studio、Cline / Roo Code 等支持远程 HTTP MCP 的客户端，粘贴进 MCP 配置合并即可。'
+    : '整段发给任何智能体（Claude Code、Codex、Copilot、Gemini 等），说“按这个 JSON 帮我接入 MCP”：里面写了地址、鉴权、入口工具和各客户端的配置格式，它会自己写配置。') + '　' + where;
+}
+function copyMcpJson(){
+  const t = document.getElementById('mcpJsonText')?.textContent || '';
+  try{ JSON.parse(t); }catch(_){ document.getElementById('mcpJsonMsg').textContent = '还没生成好，稍等再复制'; return; }
+  copyToClipboard(t, '已复制 JSON（含密钥，请勿发到公开场合）', 'mcpJsonMsg');
+}

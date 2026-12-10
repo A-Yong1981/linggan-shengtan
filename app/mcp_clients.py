@@ -138,3 +138,59 @@ def project_root() -> str:
         return str(PROJECT_ROOT)
     except Exception:
         return os.getcwd()
+
+
+# ---------- 通用 JSON / 智能体自助配置 JSON（设置页“MCP JSON 配置”框用）----------
+UNIVERSAL_SKIP = ("claude_desktop_local",)   # 本机 stdio 写死了项目路径，换电脑不可用，不放进通用包
+
+
+def build_universal(mcp_url: str, token: str = "", require_auth: bool = True) -> dict:
+    """返回 {standard, agent}：
+    standard：标准 mcpServers JSON，Cursor / Trae / Cherry Studio / Cline 等大多数客户端可直接粘贴；
+    agent：自描述 JSON，发给任何智能体，它能看懂地址、鉴权、入口工具，并按自己所在客户端挑对应格式写入配置。"""
+    auth_val = f"Bearer {token}" if (token and require_auth) else ""
+    hdr = {"Authorization": auth_val} if auth_val else {}
+    standard = {"mcpServers": {SERVER_NAME: {"type": "streamable-http", "url": mcp_url, **({"headers": hdr} if hdr else {})}}}
+    try:
+        from .mcp_tools import TRIGGER_PHRASES
+        triggers = [p for p in TRIGGER_PHRASES if "/" not in p]
+    except Exception:
+        triggers = ["灵感圣坛丢了灵感帮我处理", "帮我分析到灵感圣坛"]
+    clients = {}
+    for p in PLATFORMS:
+        if p["id"] in UNIVERSAL_SKIP or p["id"] == "generic":
+            continue
+        c = build_config(p["id"], mcp_url, token=token, require_auth=require_auth)
+        entry = {"name": p["name"], "where": p["file"], "format": p["format"]}
+        if p["format"] == "json":
+            try:
+                entry["config"] = json.loads(c["config"])
+            except Exception:
+                entry["config"] = c["config"]
+        else:
+            entry["config"] = c["config"]
+        if p.get("note"):
+            entry["note"] = p["note"]
+        clients[p["id"]] = entry
+    agent = {
+        "$schema_hint": "MCP server connection manifest（灵感圣坛）。智能体读完本 JSON 即可自行完成接入。",
+        "server_name": SERVER_NAME,
+        "display_name": "灵感圣坛",
+        "description": "商业视觉案例库 MCP：入库 / 拆解抖音、小红书等链接与图片视频，检索案例，生成复刻提示词与剪辑工作流。",
+        "transport": "streamable-http",
+        "protocol": "Model Context Protocol，JSON-RPC 2.0 over HTTP POST（不需要 SSE 长连接）",
+        "url": mcp_url,
+        "auth": ({"type": "bearer", "header": "Authorization", "value": auth_val} if auth_val else {"type": "none"}),
+        "entry_tool": "lingganshengtan",
+        "trigger_phrases": triggers,
+        "instructions_for_agent": [
+            "1. 判断你当前运行在哪个客户端，在 client_configs 里找到同名条目，按 where 指示的位置、按 format 写入 config（JSON 合并到已有的 mcpServers / servers 里，不要覆盖其他服务器）。",
+            "2. 列表里没有你的客户端：支持远程 HTTP MCP 的用 standard_config；只支持本地 stdio 的用 client_configs.claude_desktop_remote（经 npx mcp-remote 桥接，需要 Node.js）。",
+            "3. 写好后重启或刷新客户端的 MCP 列表，调用 tools/list，应能看到 lingganshengtan 等工具。",
+            "4. 返回 401 表示密钥不对或已吊销：请用户在灵感圣坛 设置 → 🌐 外网对接 重新复制配置。",
+            "5. 用户说 trigger_phrases 里的话时，调用 lingganshengtan。",
+        ],
+        "standard_config": standard,
+        "client_configs": clients,
+    }
+    return {"standard": standard, "agent": agent}
