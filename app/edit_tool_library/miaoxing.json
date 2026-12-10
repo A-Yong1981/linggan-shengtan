@@ -2,15 +2,26 @@
   "id": "miaoxing",
   "name": "万兴喵影 14（Filmora 14 / 喵兴影业）",
   "media": "video",
-  "agent_preamble": "你是一个指导或协同操作“万兴喵影 14（Filmora 14）”的 AI 剪辑智能体。万兴喵影官方暂无开放的本地工程 MCP/CLI；若需程序化预裁剪/生成 SRT 字幕，可先用 ffmpeg / MoviePy / Whisper 输出粗剪片段与 .srt 后再导入喵影 14，时间线精修可调用软件内置 AI Copilot（AI 助手）或按以下 14 版真实菜单逐项执行。",
+  "agent_preamble": "你是一个指导或协同操作“万兴喵影（Filmora）”的 AI 剪辑智能体。万兴喵影官方暂未公开工程级 MCP / CLI；需要程序化预处理时，先用 ffmpeg / Whisper 输出粗剪片段与 .srt 字幕再导入喵影，时间线精修用软件内置 AI 助手或按下面菜单逐项执行。",
   "skills_mcp": {
-    "preferred": "无公开官方桌面工程 MCP/CLI；自动化预处理可先用本机 ffmpeg / yt-dlp / Whisper 生成对齐素材与 .srt 字幕，再导入喵影 14 用内置 AI Copilot（AI 智能助手）与「基于文本的剪辑」收尾。",
-    "packages": [
-      "软件内置：AI Copilot（Action/Guide 对话助手）",
-      "软件内置：基于文本的剪辑（Text-Based Editing）+ 删除静音",
-      "辅助自动化：ffmpeg CLI + Whisper .srt 字幕导入"
+    "preferred": "官方暂无公开工程级 MCP / CLI（核对于 2026-12）。可用开源工具预处理：ffmpeg 剪切 / 转码，Whisper 生成 .srt，再导入喵影用内置 AI 助手与“基于文本的剪辑”收尾。",
+    "links": [
+      {
+        "name": "FFmpeg",
+        "url": "https://ffmpeg.org",
+        "type": "官方"
+      },
+      {
+        "name": "OpenAI Whisper",
+        "url": "https://github.com/openai/whisper",
+        "type": "官方开源"
+      }
     ],
-    "install_hint": "适用版本：万兴喵影 14（Filmora 14）"
+    "packages": [
+      "软件内置：AI 助手（Copilot）",
+      "软件内置：基于文本的剪辑 + 删除静音"
+    ],
+    "install_hint": "适用版本：万兴喵影 14 及以上（Filmora 14+）"
   },
   "ops": {
     "project": "启动页点「新建项目」→ 点击预览区右下角设置或「文件 → 项目设置」，选定宽高比（9:16 竖屏 / 16:9 横屏 / 1:1 方形）与帧率 30fps",

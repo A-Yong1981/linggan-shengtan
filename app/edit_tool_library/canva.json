@@ -7,6 +7,13 @@
     "preferred": "官方远程 MCP：Canva Official MCP Server（https://mcp.canva.com/mcp，OAuth 授权后可直接在会话中生成、搜索、编辑并导出 Canva 设计）。",
     "packages": [
       "官方 MCP: https://mcp.canva.com/mcp (Canva AI Connector)"
+    ],
+    "links": [
+      {
+        "name": "Canva 官方远程 MCP",
+        "url": "https://mcp.canva.com/mcp",
+        "type": "官方"
+      }
     ]
   },
   "ops": {

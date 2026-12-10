@@ -25,8 +25,9 @@ from PIL import Image
 
 from . import db
 from .config import ensure_dirs, get_data_dir, get_library_dir
-from .frames import FFmpegMissing, extract_frames
-from .library import CLASSIFY_RULE, align_l1_kind, apply_prompt_rules, normalize_source_kind, required_outputs
+from .frames import FFmpegMissing, extract_frames, extract_keyframes
+from .library import (CLASSIFY_RULE, CONTENT_TYPE_RULE, align_l1_kind, apply_prompt_rules, breakdown_gaps,
+                      normalize_content_type, normalize_source_kind, required_outputs)
 from .resolver import download_with_ytdlp, extract_clean_url, proxies_for_download_url, resolve_url
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp"}
@@ -324,6 +325,27 @@ def _save_video_frames(item: dict, src: Path) -> None:
         item["width"], item["height"] = im.size
     item["media_type"] = "video"
     item["original_path"] = ""
+    _enrich_video(item, src, d)
+
+
+def _enrich_video(item: dict, src: Path, d: Path) -> None:
+    """给智能体更多素材：按镜头切换多抽关键帧（看节奏 / 字幕 / 贴纸出现时间）+ 自动语音转写（拆配音文案）。
+    任何一步失败都不影响入库；视频本身不留在素材库。"""
+    slots = dict(item.get("analysis_slots") or {}) if isinstance(item.get("analysis_slots"), dict) else {}
+    if os.environ.get("LINGGAN_KEYFRAMES", "1") != "0":
+        try:
+            kfs = extract_keyframes(src, d, duration=float(item.get("duration") or 0))
+            slots["keyframes"] = [{"t": k["t"], "path": _rel(Path(k["path"])), "kind": k["kind"]} for k in kfs]
+            slots.pop("keyframes_error", None)
+        except Exception as e:
+            slots["keyframes_error"] = f"{type(e).__name__}: {str(e)[:160]}"
+    try:
+        from .transcribe import transcribe_video
+        tr = transcribe_video(src, float(item.get("duration") or 0))
+    except Exception as e:
+        tr = {"ok": False, "engine": "", "segments": [], "text": "", "note": f"转写异常：{e}"}
+    slots["transcript"] = tr
+    item["analysis_slots"] = slots
 
 
 def _base_item(meta: dict, item_id: str, source_url: str = "") -> dict:
@@ -524,42 +546,68 @@ def prepare_item(item_id: str) -> dict:
     return save_item(item)
 
 
-VIDEO_ANALYSIS_PROMPT_TEMPLATE = """你是资深商业短视频导演、剪辑总监与 AI 视听风格转译专家。
-下面依次提供同一条商业短视频（纯实拍探店/产品体验，或“实拍+AI特效/转绘”复合型视频）的【开头帧】【中间帧】【结尾帧】，以及原帖标题/文案：{context_text}
+VIDEO_ANALYSIS_PROMPT_TEMPLATE = """你是资深商业短视频导演、剪辑总监、后期包装设计师与配音导演。
+下面提供同一条实拍 / “实拍+AI”短视频的素材：完整视频（如能观看）、按镜头切换抽出的关键帧（带时间点）、开头/中间/结尾帧、自动语音转写（如有），以及原帖标题/文案：
+{context_text}
 
 【核心任务：剥肉留骨，跨行业复刻】
-目标不是描述原视频拍了什么，而是提取它的“视听骨架、手机实拍物理质感、剪辑节奏、虚实结合工艺与转化公式”，并将具体商品、店铺、人物全部抽象为可替换的 {{占位符}}，使这套模板能直接套壳复刻到完全不同的实体店或电商产品上。
+目标不是复述原视频拍了什么，而是拆出能套到别的视频上的“后期包装手法”和（可重拍时）“拍摄手法”，并把具体商品、店铺、人物、价格抽象为 {{核心主体}}、{{环境场景}}、{{核心卖点}}、{{价格/优惠}} 等占位符。
+
+【第一步：判断内容类型 content_type】
+• event（突发 / 不可重拍）：突发事件、街头冲突、意外抓拍、监控画面、新闻现场。客户无法照着重拍 → 只拆后期包装，不拆拍摄手法。
+• staged（可重拍）：探店、摆拍、试吃美食、试用产品、试穿衣服、开箱、口播测评、剧情摆拍 → 后期包装全部照拆，另外必须拆拍摄手法并写客户拍摄脚本。
+拿不准按 staged 处理，并在 content_type_reason 写理由。
+
+【第二步：逐项拆后期包装 post_production（两类都必填，每条带时间点 mm:ss）】
+1. editing_tricks 剪辑包装手法：插入回放（如“直接上 VCR”）、定格、慢放、重复播放、局部放大、画中画、跳剪、倒放、黑场/闪白转场，各在第几秒、怎么做。
+2. visual_effects 画面特效：推近放大、震屏、模糊、马赛克、滤镜/调色、速度曲线、光效，写出幅度、时长。
+3. captions 字幕特效：title_bar（顶部标题条：位置、底色、字体、字号、颜色、描边、是否常驻）、subtitle（底部字幕：位置、字体、描边/底色、每行字数、出现方式逐字/整句/弹跳）、emphasis（关键词变色/放大/抖动）、items（屏幕上出现过的原文字，逐条带时间点）。
+4. stickers 贴纸特效：表情包、箭头、聚焦圈、“VCR”类标签、emoji、马赛克框，写出时间、位置、入场/退场动效。
+5. voice 配音音色：source（现场原声 / 后期真人解说 / AI 配音 / 无人声）、speaker（性别年龄感）、timbre（音色特征）、pace（语速）、emotion（情绪）、mix（原声、配音、BGM 的混音关系）、tts_suggestion（可用来复刻的 TTS 音色类型）。
+6. sfx 音效：逐个时间点的音效（叮、嗖、搞笑音效、倒带声、罐头笑声、静音停顿）及作用；确实没有音效就写一条“全片无明显音效”。
+7. bgm 背景音乐：风格、节奏感、进入时间、卡点位置、人声出现时是否压低。
+8. narration 配音叙事文案：transcript（逐句台词/解说，带时间点和说话人；有自动转写就以它为底稿校对，没有就按画面字幕整理）、structure（叙事结构，如 冲突→甩证据→围观反应→反转梗）、copy_template（带占位符、可换行业复用的文案/标题句式）。
+
+【第三步：只有 staged 才拆拍摄手法 shooting】
+shot_list（逐镜头：t、shot 拍什么、size 景别、camera 机位/运镜、talent 人物动作表情台词、duration 时长）、camera_setup（手持/云台/固定/第一视角/前置自拍、焦段感）、talent（真人露脸/只露手/背影、走位）、product_display（特写、手部动作、前后对比、试穿转身）、scene_lighting（场景道具、自然光/补光、竖屏构图）、performance（表演与口播节奏、停顿、表情）、client_shoot_script（给客户的拍摄脚本，带占位符，逐条可执行）。
+
+【依据规则】每一条都在 evidence 标“看到 / 听到 / 推断”。只能看图、听不到声音时，配音、音效、BGM 必须标“推断”，不要编造具体台词。
 
 【严禁事项】
-1. 严禁在 prompt 模板、分镜和清单中写死原视频的具体品牌、店名、菜品或商品名。
-2. 严禁输出空泛形容词（如“很好看、很高级”），必须提取具体的摄影参数、光影方向、手持微动态、景别切换、虚实接缝机关和物理细节。
-3. 严禁使用 Markdown 代码块包裹，只输出合法的纯 JSON。
+1. 不在模板、文案模板、拍摄脚本里写死原视频的品牌、店名、商品名、人名。
+2. 不写空泛形容词（“很好看、很高级”），要写具体做法和参数。
+3. 只输出合法的纯 JSON，不用 Markdown 代码块包裹。
 
 【必须输出的 JSON 字段】
 {
-  "prompt": "可直接用于即梦/可灵/Veo 复刻的带占位符中文视频提示词模板。必须包含：视角与运镜（如第一人称POV/手持微抖呼吸感/跟拍）、景别组合（特写->中景->近景）、真实光影与色调（自然散射光/暖黄烟火气/手机直出轻噪点/浅景深）、以及使用 {{核心主体}}、{{环境场景}}、{{核心动态}}、{{人物互动}} 四个占位符串联的画面动作描述。",
-  "l2": "最适合的行业分类（从 水果店/餐饮美食/茶饮烘焙/服装鞋包/3C数码/美业丽人/家居百货/通用 中选一）",
-  "l3": "视觉风格（从 写实/高质感商业风/烟火气探店/极简高级/国风/复古胶片/赛博朋克/剧情短剧 中选一）",
-  "editing_technique": "剪辑手法（快剪卡点/慢镜头/转场衔接/分屏对比/一镜到底/前后对比(Before/After)）",
-  "voice_tone": "推荐配音音色与情绪（如：热情老板原声/闺蜜聊天女声/专业测评男声/方言接地气）",
-  "subtitle_style": "字幕位置与样式（如：居中大字描边+关键词标黄）",
-  "sticker_style": "贴纸与角标规范（如：左上角定位标+左下角促销爆炸贴）",
-  "hook_formula": "提炼出的通用口播/标题句式公式（使用 {{城市/商圈}}、{{核心主体}}、{{核心卖点}}、{{转化钩子}} 等占位符）",
-  "storyboard_template": "15秒通用分镜与剪映执行骨架：【0-3秒 黄金钩子】...【3-10秒 卖点证明与互动】...【10-15秒 价格/行动号召】...【音效与BGM】保留哪些ASMR环境音 + BGM节奏类型",
-  "is_hybrid": true,
-  "hybrid_spec": {
-    "ai_intervention_mode": "AI介入模式（首尾帧魔改转场 / 视频转绘V2V / 实拍+AI巨物奇观 / 实拍产品+AI换景虚拟人 / 无；若 is_hybrid 为 false 则填 无）",
-    "real_shot_checklist": "实拍层清单：接单时要求客户用手机拍摄或提供的具体素材（使用 {{核心主体}}、{{环境场景}} 占位符；纯实拍也需列出客户应拍的几个核心镜头）",
-    "ai_generation_task": "AI加工层任务：哪一秒或哪个画面区域交由AI生成，以及具体的AI提示词骨架（若为纯实拍则填 无）",
-    "transition_trigger": "虚实切换机关（如：音乐重拍卡点 / 手部遮挡转场 / 实拍尾帧接AI首帧 / 掀盖开箱瞬间；若为纯实拍则填 无）",
-    "consistency_anchor": "防穿帮约束（光影色调继承方式 + 哪些真实Logo/门头招牌/产品包装文字必须锁死不可重绘）",
-    "client_threshold": "客户配合门槛（低-仅需手机照片 / 中-需手机随手拍短视频 / 高-需固定机位或特定动作）"
-  }
-}"""
+  "content_type": "event 或 staged",
+  "content_type_reason": "一句话理由",
+  "prompt": "带 {{核心主体}}、{{环境场景}}、{{核心动态}}、{{人物互动}} 占位符的中文视频提示词模板（视角运镜、景别组合、光影色调、画面动作）",
+  "l2": "行业（水果店/餐饮美食/茶饮烘焙/服装鞋包/3C数码/美业丽人/家居百货/汽车/通用 中选一）",
+  "l3": "视觉风格（写实/高质感商业风/烟火气探店/极简高级/国风/复古胶片/赛博朋克/剧情短剧/街头纪实 中选一）",
+  "editing_technique": "剪辑手法一句话总结（细节写在 post_production.editing_tricks）",
+  "voice_tone": "配音音色一句话总结", "subtitle_style": "字幕样式一句话总结", "sticker_style": "贴纸一句话总结",
+  "post_production": {
+    "editing_tricks": [{"t": "00:03-00:06", "trick": "插入回放", "how": "具体做法", "evidence": "看到"}],
+    "visual_effects": [{"t": "00:04", "effect": "推近放大 1.3 倍", "params": "0.3 秒缓入", "evidence": "看到"}],
+    "captions": {"title_bar": "…", "subtitle": "…", "emphasis": "…", "items": [{"t": "00:00", "text": "屏幕原字", "style": "…"}]},
+    "stickers": [{"t": "00:05", "element": "…", "position": "…", "motion": "…", "evidence": "看到"}],
+    "voice": {"source": "…", "speaker": "…", "timbre": "…", "pace": "…", "emotion": "…", "mix": "…", "tts_suggestion": "…", "evidence": "听到"},
+    "sfx": [{"t": "00:05", "sound": "…", "purpose": "…", "evidence": "听到"}],
+    "bgm": {"style": "…", "bpm_feel": "…", "entry": "…", "beat_sync": "…", "ducking": "…", "evidence": "听到"},
+    "narration": {"transcript": [{"t": "00:01", "speaker": "…", "line": "…"}], "structure": "…", "copy_template": "带 {{占位符}} 的句式"}
+  },
+  "shooting": {"shot_list": [{"t": "00:00-00:02", "shot": "…", "size": "…", "camera": "…", "talent": "…", "duration": "2s"}],
+               "camera_setup": "…", "talent": "…", "product_display": "…", "scene_lighting": "…", "performance": "…", "client_shoot_script": "…"},
+  "hook_formula": "通用口播/标题句式公式（用占位符）",
+  "storyboard_template": "通用分镜骨架：【0-3秒 钩子】…【中段】…【结尾 反转/行动号召】…【音效与BGM】…",
+  "is_hybrid": false,
+  "hybrid_spec": {"ai_intervention_mode": "…（纯实拍填 无）", "real_shot_checklist": "…", "ai_generation_task": "…", "transition_trigger": "…", "consistency_anchor": "…", "client_threshold": "…"}
+}
+event 类型的 shooting 可以省略。edit_workflows 另外按软件写执行指令：event 写“把客户素材套上同款包装”，staged 先写拍摄脚本再写剪辑；Skills / MCP 只写公开的 GitHub 或官网地址。"""
 
 
-def build_video_analysis_prompt(item: dict | None = None, context_text: str = "") -> str:
-    it = item or {}
+def _context_lines(it: dict) -> list[str]:
     parts = [x for x in (
         f"标题：{it.get('title')}" if it.get("title") else "",
         f"文案/备注：{it.get('user_note')}" if it.get("user_note") else "",
@@ -567,6 +615,23 @@ def build_video_analysis_prompt(item: dict | None = None, context_text: str = ""
         f"原链：{it.get('source_url')}" if it.get("source_url") else "",
         f"时长：{it.get('duration')}秒" if it.get("duration") else "",
     ) if x]
+    sl = it.get("analysis_slots") if isinstance(it.get("analysis_slots"), dict) else {}
+    kfs = sl.get("keyframes") or []
+    if kfs:
+        parts.append("关键帧（按镜头切换抽取，见 item.keyframes 的图片地址）：" +
+                     "、".join(f"kf_{i:02d}@{k.get('t')}s{'（切镜）' if k.get('kind') == 'scene' else ''}" for i, k in enumerate(kfs, 1)))
+    tr = sl.get("transcript") if isinstance(sl.get("transcript"), dict) else {}
+    if tr.get("segments"):
+        rows = "\n".join(f"  [{s.get('start')}-{s.get('end')}s] {s.get('text')}" for s in tr["segments"][:120])
+        parts.append(f"自动语音转写（{tr.get('engine')}，可能有错字，请校对）：\n{rows}")
+    elif tr.get("note"):
+        parts.append(f"自动语音转写：无（{tr['note']}）")
+    return parts
+
+
+def build_video_analysis_prompt(item: dict | None = None, context_text: str = "") -> str:
+    it = item or {}
+    parts = _context_lines(it)
     ctx = (context_text or "").strip() or ("\n".join(parts) if parts else "无额外文案，请仅依据画面与视听语言分析")
     return VIDEO_ANALYSIS_PROMPT_TEMPLATE.replace("{context_text}", ctx)
 
@@ -683,6 +748,23 @@ def agent_instructions(item: dict, mode: str) -> dict:
         "real_shot 与 hybrid 还要写 edit_workflows：按剪辑/修图软件逐个写 AI 操控指令（可调用 get_edit_tool_guide）；hybrid 的工作流要包含 AI 部分生成与抠像合成步骤。",
         "调用 complete_inspiration 回写（带上 temp_video_token），临时视频会立即删除。",
     ]
+    is_video = (item.get("media_type") or "") == "video"
+    if is_video and normalize_source_kind(item.get("source_kind")) != "ai_generated":
+        sl = item.get("analysis_slots") if isinstance(item.get("analysis_slots"), dict) else {}
+        n_kf = len(sl.get("keyframes") or [])
+        tr = sl.get("transcript") if isinstance(sl.get("transcript"), dict) else {}
+        extra = [
+            "【实拍 / 虚实视频拆解（必做）】" + CONTENT_TYPE_RULE,
+            (f"已按镜头切换抽了 {n_kf} 张关键帧（item.keyframes，带时间点和图片地址），用它们判断镜头节奏、字幕/贴纸/特效出现的时间。"
+             if n_kf else "没有关键帧（只有 3 帧或封面），节奏和时间点请标“推断”。"),
+            ("已有自动语音转写（item.transcript.segments，带时间点）：以它为底稿校对台词，写进 post_production.narration.transcript。"
+             if tr.get("segments") else f"没有自动语音转写（{tr.get('note') or '未配置'}）：能看完整视频就自己听写；只能看图就按画面字幕整理，并标“推断”。"),
+            "回写字段：content_type、content_type_reason、post_production{editing_tricks, visual_effects, captions, stickers, voice, sfx, bgm, narration}；"
+            "content_type=staged 时还要 shooting{shot_list, camera_setup, talent, product_display, scene_lighting, performance, client_shoot_script}；"
+            "edit_workflows 至少一个软件写完整执行指令（≥200 字）。后端会检查，缺项会退回（ok=false, missing=[…]），补齐后再回写；"
+            "确实无法补齐（如视频无声）时传 accept_incomplete=true 并在 analysis_error 说明原因。",
+        ]
+        steps[1:1] = extra
     sk = normalize_source_kind(item.get("source_kind"))
     is_vid = (item.get("media_type") or "") == "video" or mode in ("agent_full_video", "three_frames", "cover_only")
     out = {"steps": steps, "required_outputs": required_outputs(item.get("media_type") or "", sk),
@@ -790,6 +872,17 @@ def _apply_fields(item: dict, data: dict, actor: str = "agent") -> dict:
                 slots["composition"] = str(ics["composition_and_focus"])
             if ics.get("color_and_lighting") and not slots.get("lighting"):
                 slots["lighting"] = str(ics["color_and_lighting"])
+    if data.get("content_type") is not None and str(data.get("content_type")).strip():
+        ct = normalize_content_type(data["content_type"])
+        if ct:
+            slots["content_type"] = ct
+    if data.get("content_type_reason"):
+        slots["content_type_reason"] = str(data["content_type_reason"]).strip()
+    for key in ("post_production", "shooting"):
+        if data.get(key):
+            obj = _json_obj(data[key])
+            if obj:
+                slots[key] = {**(slots.get(key) if isinstance(slots.get(key), dict) else {}), **obj}
     if data.get("hook_formula"):
         slots["hook_formula"] = str(data["hook_formula"]).strip()
     if data.get("storyboard_template"):
@@ -828,13 +921,34 @@ def complete_item(item_id: str, data: dict, temp_video_token: str = "") -> dict:
     item = db.get_item(item_id)
     if not item:
         return {"ok": False, "error": "没找到这个编号"}
-    item = _apply_fields(item, data or {}, actor="agent")
+    data = data or {}
+    item = _apply_fields(item, data, actor="agent")
     if data.get("analysis_mode"):
         item["analysis_mode"] = str(data["analysis_mode"])
     if (item.get("title") or "") == "待智能体拆解" and item.get("theme"):
         item["title"] = item["theme"][:30]
+    gaps = breakdown_gaps(item)
+    accept = str(data.get("accept_incomplete") or "").strip().lower() in ("1", "true", "yes", "是")
+    slots = dict(item.get("analysis_slots") or {}) if isinstance(item.get("analysis_slots"), dict) else {}
+    if gaps and not accept:
+        # 退回给智能体：已写的内容先保存，任务保持未完成，临时视频也先不删（同一个 token 还能继续看）
+        slots["breakdown_missing"] = gaps
+        item["analysis_slots"] = slots
+        item["analysis_error"] = "拆解不完整，已退回智能体补充：缺 " + "；".join(gaps)
+        saved = save_item(item)
+        return {"ok": False, "incomplete": True, "missing": gaps, "item": saved,
+                "error": "拆解不完整，请补齐后再调用 complete_inspiration（同一个 temp_video_token 仍可用）：缺 " + "；".join(gaps)
+                         + "。确实无法补齐时传 accept_incomplete=true，并在 analysis_error 写明原因。"}
+    if gaps:
+        slots["breakdown_missing"] = gaps
+    else:
+        slots.pop("breakdown_missing", None)
+    if slots:
+        item["analysis_slots"] = slots
     item["analysis_status"] = "done"
     item["analysis_error"] = str(data.get("analysis_error") or "")
+    if gaps:
+        item["analysis_error"] = (item["analysis_error"] + "\n" if item["analysis_error"] else "") + "拆解待补充：" + "；".join(gaps)
     if temp_video_token:
         cleanup_temp_video(temp_video_token)
     cleanup_temp_for_item(item_id)
@@ -910,11 +1024,12 @@ def _flatten(res: dict) -> dict:
     out["temp_video_path"] = res.get("temp_video_path", "")
     out["temp_video_ttl_seconds"] = res.get("temp_video_ttl_seconds", 0)
     out["instructions"] = res.get("instructions", {})
+    out["breakdown_missing"] = res.get("breakdown_missing", [])
     return out
 
 
 _ONE_STEP_KEYS = ("cn_prompt_template", "en_prompt_template", "recreate_prompts", "edit_workflows",
-                  "ai_production_spec", "image_commercial_spec", "hybrid_spec", "storyboard_template")
+                  "ai_production_spec", "image_commercial_spec", "hybrid_spec", "storyboard_template", "post_production")
 
 
 def _has_full_analysis(meta: dict) -> bool:
@@ -935,7 +1050,7 @@ def ingest_url(url: str, meta: dict | None = None, keep_temp_video: bool = False
     res = claim_item(item["id"], "video" if keep_temp_video else "images")
     if res.get("ok") and not keep_temp_video and _has_full_analysis(meta):
         done = complete_item(item["id"], meta)
-        res = {**res, "item": done["item"]}
+        res = {**res, "item": done["item"], "breakdown_missing": done.get("missing", [])}
     return _flatten(res)
 
 
@@ -946,5 +1061,5 @@ def ingest_file(src_path: Path, filename: str = "", meta: dict | None = None, ke
     res = claim_item(item["id"], "video" if keep_temp_video else "images")
     if res.get("ok") and not keep_temp_video and _has_full_analysis(meta):
         done = complete_item(item["id"], meta)
-        res = {**res, "item": done["item"]}
+        res = {**res, "item": done["item"], "breakdown_missing": done.get("missing", [])}
     return _flatten(res)

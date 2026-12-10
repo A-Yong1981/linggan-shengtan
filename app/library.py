@@ -69,6 +69,183 @@ def normalize_source_kind(v) -> str:
     return _KIND_ALIASES.get(s, s if s in ("ai_generated", "real_shot", "hybrid") else "")
 
 
+# ---------- 实拍视频拆解：两类内容 + 必拆维度 ----------
+
+CONTENT_TYPE_LABEL = {
+    "event": "突发 / 不可重拍（只拆后期包装）",
+    "staged": "可重拍（后期包装 + 拍摄手法）",
+    "": "未判定",
+}
+CONTENT_TYPE_RULE = (
+    "实拍 / 虚实视频先判断内容类型 content_type：\n"
+    "• event（突发 / 不可重拍）：突发事件、街头冲突、意外抓拍、监控画面、新闻现场、偶发名场面等，客户无法照着重拍。"
+    "只拆可以套到别的视频上的后期包装（字幕特效、贴纸特效、画面特效、配音音色、音效与 BGM、剪辑包装手法、文案套路），不拆拍摄手法。\n"
+    "• staged（可重拍）：探店、摆拍、试吃美食、试用产品、试穿衣服、开箱、口播测评、剧情摆拍等。后期包装全部照拆，"
+    "另外必须拆拍摄手法（镜头清单、机位运镜、出镜方式、产品展示、场景光线、表演与口播节奏），并给出客户能照着拍的拍摄脚本。\n"
+    "拿不准按 staged 处理（多拆不吃亏），并在 content_type_reason 写明理由。"
+)
+_CT_ALIASES = {
+    "event": "event", "突发": "event", "突发事件": "event", "不可重拍": "event", "不可复刻": "event", "unreproducible": "event",
+    "news": "event", "抓拍": "event", "监控": "event",
+    "staged": "staged", "可重拍": "staged", "可复刻": "staged", "reproducible": "staged", "摆拍": "staged", "探店": "staged",
+}
+# 后期包装必拆项（两类都要）
+POST_KEYS = [
+    ("editing_tricks", "剪辑包装手法"), ("visual_effects", "画面特效"), ("captions", "字幕特效"), ("stickers", "贴纸特效"),
+    ("voice", "配音音色"), ("sfx", "音效"), ("bgm", "背景音乐"), ("narration", "配音叙事文案"),
+]
+# 可重拍类必拆项
+SHOOT_KEYS = [
+    ("shot_list", "镜头清单"), ("camera_setup", "机位与运镜"), ("talent", "出镜方式"), ("product_display", "产品展示方式"),
+    ("scene_lighting", "场景与光线"), ("performance", "表演与口播节奏"), ("client_shoot_script", "给客户的拍摄脚本"),
+]
+MIN_WORKFLOW_CHARS = 200
+
+
+def normalize_content_type(v) -> str:
+    s = str(v or "").strip().lower()
+    return _CT_ALIASES.get(s, "")
+
+
+def _empty(v) -> bool:
+    if v is None:
+        return True
+    if isinstance(v, str):
+        return not v.strip()
+    if isinstance(v, (list, tuple)):
+        return not any(not _empty(x) for x in v)
+    if isinstance(v, dict):
+        return all(_empty(x) for x in v.values())
+    return False
+
+
+def needs_breakdown(item: dict) -> bool:
+    return (item.get("media_type") == "video"
+            and normalize_source_kind(item.get("source_kind")) in ("real_shot", "hybrid"))
+
+
+def breakdown_gaps(item: dict) -> list[str]:
+    """实拍 / 虚实视频回写后检查拆解是否完整，返回缺失项（中文说明）。其它素材返回空列表。"""
+    if not needs_breakdown(item):
+        return []
+    sl = item.get("analysis_slots") if isinstance(item.get("analysis_slots"), dict) else {}
+    gaps = []
+    ct = normalize_content_type(sl.get("content_type"))
+    if not ct:
+        gaps.append("content_type（突发不可重拍 event / 可重拍 staged）")
+    pp = sl.get("post_production") if isinstance(sl.get("post_production"), dict) else {}
+    for k, label in POST_KEYS:
+        if _empty(pp.get(k)):
+            gaps.append(f"post_production.{k}（{label}）")
+    if ct == "staged":
+        sh = sl.get("shooting") if isinstance(sl.get("shooting"), dict) else {}
+        for k, label in SHOOT_KEYS:
+            if _empty(sh.get(k)):
+                gaps.append(f"shooting.{k}（{label}）")
+    wfs = item.get("edit_workflows") or {}
+    longest = max([len(str((v or {}).get("text") if isinstance(v, dict) else v or "")) for v in wfs.values()] or [0])
+    if longest < MIN_WORKFLOW_CHARS:
+        gaps.append(f"edit_workflows（至少一个软件的完整执行指令，≥{MIN_WORKFLOW_CHARS} 字）")
+    return gaps
+
+
+def _fmt_entry(x) -> str:
+    """把 {t, xxx, evidence} 这类条目排成一行。"""
+    if isinstance(x, str):
+        return x
+    if not isinstance(x, dict):
+        return str(x)
+    t = str(x.get("t") or x.get("time") or "").strip()
+    ev = str(x.get("evidence") or "").strip()
+    body = "；".join(f"{v}" if k in ("trick", "effect", "element", "sound", "text", "line", "shot") else f"{_FIELD_CN.get(k, k)}：{v}"
+                    for k, v in x.items() if k not in ("t", "time", "evidence") and not _empty(v))
+    return (f"{t}  " if t else "") + body + (f"（{ev}）" if ev else "")
+
+
+_FIELD_CN = {"how": "做法", "params": "参数", "position": "位置", "motion": "动效", "purpose": "作用", "style": "样式",
+             "speaker": "说话人", "size": "景别", "camera": "机位/运镜", "talent": "人物", "duration": "时长",
+             "source": "声音来源", "timbre": "音色", "pace": "语速", "emotion": "情绪", "mix": "混音",
+             "tts_suggestion": "推荐配音音色", "bpm_feel": "节奏", "entry": "进入", "beat_sync": "卡点", "ducking": "人声闪避",
+             "title_bar": "顶部标题条", "subtitle": "底部字幕", "emphasis": "关键词强调", "font": "字体", "structure": "叙事结构",
+             "items": "屏幕文字", "transcript": "逐句文案", "copy_template": "可复用文案模板", "camera_setup": "机位与运镜", "product_display": "产品展示",
+             "scene_lighting": "场景与光线", "performance": "表演与口播节奏", "client_shoot_script": "客户拍摄脚本"}
+
+
+def _block(title: str, val, indent: str = "  ") -> list[str]:
+    if _empty(val):
+        return []
+    out = [title]
+    if isinstance(val, list):
+        out += [indent + _fmt_entry(x) for x in val if not _empty(x)]
+    elif isinstance(val, dict):
+        for k, v in val.items():
+            if _empty(v) or k == "evidence":
+                continue
+            if isinstance(v, list):
+                out.append(f"{indent}{_FIELD_CN.get(k, k)}：")
+                out += [indent * 2 + _fmt_entry(x) for x in v if not _empty(x)]
+            else:
+                out.append(f"{indent}{_FIELD_CN.get(k, k)}：{v}")
+        if val.get("evidence"):
+            out.append(f"{indent}（依据：{val['evidence']}）")
+    else:
+        out.append(indent + str(val))
+    return out
+
+
+def render_breakdown(item: dict) -> list[str]:
+    """实拍 / 虚实视频的“拆解报告”部分（与用什么软件无关）。"""
+    if not needs_breakdown(item):
+        return []
+    sl = item.get("analysis_slots") if isinstance(item.get("analysis_slots"), dict) else {}
+    ct = normalize_content_type(sl.get("content_type"))
+    pp = sl.get("post_production") if isinstance(sl.get("post_production"), dict) else {}
+    lines = ["", "━━━━ 第一层 · 拆解报告（与软件无关）━━━━",
+             f"【内容类型】{CONTENT_TYPE_LABEL.get(ct, '未判定')}" + (f"：{sl['content_type_reason']}" if sl.get("content_type_reason") else "")]
+    names = dict(POST_KEYS)
+    order = ["editing_tricks", "visual_effects", "captions", "stickers", "voice", "sfx", "bgm"]
+    letters = "ABCDEFGHIJ"
+    n = 0
+    for k in order:
+        b = _block(f"【{letters[n]}. {names[k]}】", pp.get(k))
+        if b:
+            lines += b
+            n += 1
+    nar = pp.get("narration") if isinstance(pp.get("narration"), dict) else ({"transcript": pp.get("narration")} if pp.get("narration") else {})
+    tr_auto = sl.get("transcript") if isinstance(sl.get("transcript"), dict) else {}
+    if nar or tr_auto.get("segments"):
+        lines.append(f"【{letters[n]}. 配音叙事文案】")
+        n += 1
+        rows = nar.get("transcript") if isinstance(nar.get("transcript"), list) else []
+        if rows:
+            lines += ["  " + _fmt_entry(x) for x in rows if not _empty(x)]
+        elif tr_auto.get("segments"):
+            lines.append(f"  （自动转写 · {tr_auto.get('engine') or ''}，未经智能体校对）")
+            lines += [f"  {_tc(s.get('start') or 0)}  {s.get('text', '')}" for s in tr_auto["segments"][:80]]
+        for k in ("structure", "copy_template"):
+            if nar.get(k):
+                lines.append(f"  {_FIELD_CN[k]}：{nar[k]}")
+    if ct == "staged":
+        sh = sl.get("shooting") if isinstance(sl.get("shooting"), dict) else {}
+        b = _block(f"【{letters[n]}. 拍摄手法】", sh)
+        if b:
+            lines += b
+    gaps = sl.get("breakdown_missing") or []
+    if gaps:
+        lines.append("【⚠ 待补充】" + "；".join(gaps))
+    return lines
+
+
+def _skills_line(sm: dict) -> str:
+    line = f"【可用 Skills / MCP 操控方式】{sm.get('preferred') or ''}"
+    links = [l for l in (sm.get("links") or []) if isinstance(l, dict) and l.get("url")]
+    if links:
+        line += "\n  安装 / 文档：" + "；".join(f"{l.get('name', '')}（{l.get('type', '')}）{l['url']}" for l in links)
+    if sm.get("packages"):
+        line += f"\n  可用组件 / 命令：{'、'.join(sm['packages'])}"
+    return line
+
+
 @lru_cache(maxsize=1)
 def _load_dir(path: str) -> dict[str, dict]:
     out: dict[str, dict] = {}
@@ -144,6 +321,17 @@ def required_outputs(media_type: str, source_kind: str) -> dict:
     }
     if kind == "hybrid":
         out["segments_required"] = True
+    if media == "video" and kind in ("real_shot", "hybrid", ""):
+        out["breakdown"] = {
+            "required": kind in ("real_shot", "hybrid"),
+            "content_type_rule": CONTENT_TYPE_RULE,
+            "post_production_keys": {k: v for k, v in POST_KEYS},
+            "shooting_keys_when_staged": {k: v for k, v in SHOOT_KEYS},
+            "evidence_rule": "每一条都标依据：看到 / 听到 / 推断。听不到、看不清的不要编，写“（推断）”。",
+            "edit_workflows_min_chars": MIN_WORKFLOW_CHARS,
+            "check": "回写时后端会检查以上各项；缺项会被退回（ok=false, missing=[…]），补齐后再回写。"
+                     "确实无法补齐（如视频无声）时传 accept_incomplete=true 并在 analysis_error 说明原因。",
+        }
     if not kind:
         out["note"] = "请先按 classify_rule 判断 source_kind（ai_generated / real_shot / hybrid），一层分类会自动跟随。real_shot 与 hybrid 必须给出 edit_workflows，hybrid 还要给 analysis_slots.segments。"
     return out
@@ -166,8 +354,13 @@ def tool_guide(key: str) -> dict | None:
     if not t:
         return None
     return {**t, "how_to_write": (
-        f"为 {t['name']} 写一份 AI 操控指令：开头用 agent_preamble 交代角色，然后按“新建项目→导入素材→时间线分段（带时间码）"
-        "→转场→字幕→配音→贴纸包装→音乐卡点→调色→导出”逐步写清，每步写出在该软件里的具体操作（参考 ops）。"
+        f"为 {t['name']} 写一份 AI 操控指令（这是“第二层·执行指令”，第一层拆解报告写在 post_production / shooting 里）。"
+        "开头用 agent_preamble 交代角色；content_type=event（突发不可重拍）时，目标是把客户自己的素材套上同款包装，不写重拍场景；"
+        "content_type=staged（可重拍）时先写“拍摄脚本”（逐镜头：拍什么、景别、机位运镜、人物动作与台词、时长），再写剪辑。"
+        "剪辑部分按“新建项目→导入素材→时间线分段（带时间码）→剪辑包装手法（回放/定格/慢放/局部放大）→画面特效→字幕特效（标题条/底部字幕/关键词强调）"
+        "→贴纸特效（出现时间/位置/动效）→配音（音色/语速/情绪，给出该软件里的具体音色或 TTS）→音效（逐个时间点）→BGM 卡点→调色→导出”逐步写清，"
+        f"每步写出在该软件里的具体菜单 / 组件 / API（参考 ops）。不少于 {MIN_WORKFLOW_CHARS} 字。"
+        "Skills / MCP 只写可公开访问的 GitHub 或官网地址（见 skills_mcp.links），不要写本机路径。"
         if t.get("media") == "video" else
         f"为 {t['name']} 写一份 AI 操控指令：开头交代角色，然后按“新建画布→置入素材→抠图→修图→调色→排版→文字→装饰→导出”逐步写清，每步写出具体操作（参考 ops）。"
     )}
@@ -322,8 +515,94 @@ def _platform_spec(platform: str, media: str) -> dict:
     return {"ratio": "9:16", "res": "1080×1920"}
 
 
+def _one_line(v, limit: int = 160) -> str:
+    """把拆解里的某一项压成一行，给执行步骤引用。"""
+    if _empty(v):
+        return ""
+    if isinstance(v, list):
+        s = "；".join(_fmt_entry(x) for x in v[:6] if not _empty(x))
+    elif isinstance(v, dict):
+        s = "；".join(f"{_FIELD_CN.get(k, k)}：{_fmt_entry(x) if not isinstance(x, list) else '、'.join(_fmt_entry(y) for y in x[:4])}"
+                     for k, x in v.items() if not _empty(x) and k != "evidence")
+    else:
+        s = str(v)
+    return s if len(s) <= limit else s[:limit] + "…"
+
+
+def _video_steps(item: dict, t: dict, files: list[str], spec: dict) -> list[str]:
+    ops = t.get("ops") or {}
+    sl = item.get("analysis_slots") if isinstance(item.get("analysis_slots"), dict) else {}
+    pp = sl.get("post_production") if isinstance(sl.get("post_production"), dict) else {}
+    sh = sl.get("shooting") if isinstance(sl.get("shooting"), dict) else {}
+    ct = normalize_content_type(sl.get("content_type"))
+    dur = float(item.get("duration") or 15) or 15
+    dur = min(max(dur, 6), 60)
+    fr = (sl.get("frames") or {}) if isinstance(sl.get("frames"), dict) else {}
+    timeline = sl.get("timeline") if isinstance(sl.get("timeline"), list) else None
+    lines: list[str] = []
+    if ct == "event":
+        lines.append("【执行思路】原片是突发 / 不可重拍内容：不要重拍原场景。用客户自己的素材（或客户提供的同类现场片段），"
+                     "套上下面同款的剪辑包装、画面特效、字幕、贴纸、配音、音效与 BGM。")
+    elif ct == "staged":
+        lines.append("【执行思路】原片可重拍：先按“拍摄脚本”让客户拍素材，再按下面步骤剪辑，后期包装与原片保持同款。")
+        script = sh.get("client_shoot_script") or sh.get("shot_list")
+        if not _empty(script):
+            lines += _block("【0. 拍摄脚本（发给客户照着拍）】", script if isinstance(script, list) else [script])
+            for k in ("camera_setup", "talent", "product_display", "scene_lighting", "performance"):
+                if sh.get(k):
+                    lines.append(f"  {_FIELD_CN.get(k, k)}：{_one_line(sh[k], 200)}")
+    lines += [f"【1. 新建项目】{ops.get('project', '')}。比例 {spec['ratio']}，分辨率 {spec['res']}，30fps。",
+              f"【2. 导入素材】{ops.get('import', '')}。" + (f"素材：{'、'.join(files)}。" if files else "")]
+    lines.append("【3. 时间线（参考原片节奏）】" + ops.get("cut", ""))
+    if timeline:
+        for seg in timeline:
+            lines.append(f"  {seg.get('start', '')}-{seg.get('end', '')}  {seg.get('desc', '')}")
+    else:
+        a, b = 0, min(3, dur * 0.2)
+        c = dur * 0.75
+        lines += [f"  {_tc(a)}-{_tc(b)}  开场钩子：{fr.get('start') or '参考开头关键帧，强冲击画面 + 大字标题'}",
+                  f"  {_tc(b)}-{_tc(c)}  主体：{fr.get('middle') or '参考中段关键帧'}",
+                  f"  {_tc(c)}-{_tc(dur)}  收口：{fr.get('end') or '参考结尾关键帧，反转 / 梗 / 行动引导'}"]
+    if normalize_source_kind(item.get("source_kind")) == "hybrid":
+        segs = _segments(item)
+        lines.append("【3+. 虚实合成】先用 AI 生成下列 AI 镜头/元素（提示词见复刻包），再与实拍素材合成：" + ops.get("composite", ""))
+        for sg in segs:
+            lines.append(f"  {sg.get('start', '')}-{sg.get('end', '')} [{'AI 生成' if sg.get('kind') == 'ai' else '实拍'}] {sg.get('desc', '')}")
+        if not segs:
+            lines.append("  （智能体未给出 segments：请对照关键帧标出哪些镜头/元素是 AI 生成，哪些是实拍）")
+    def pick(key, fallback):
+        return _one_line(pp.get(key)) or fallback
+    lines += [
+        f"【4. 剪辑包装手法】{pick('editing_tricks', item.get('editing_technique') or '快剪卡点')}。{ops.get('transition', '')}；{ops.get('speed', '')}",
+        f"【5. 画面特效】{pick('visual_effects', '按原片：推近放大 / 震屏 / 慢放等，在对应时间点添加')}",
+        f"【6. 字幕特效】{pick('captions', item.get('subtitle_style') or '大字描边字幕')}。{ops.get('captions', '')}",
+        f"【7. 贴纸特效】{pick('stickers', item.get('sticker_style') or '按原片贴纸')}。{ops.get('stickers', '')}",
+        f"【8. 配音】{pick('voice', item.get('voice_tone') or '按原片音色')}。{ops.get('tts', '')}",
+        f"【9. 音效】{pick('sfx', '按原片在对应时间点加音效')}",
+        f"【10. BGM 卡点】{pick('bgm', '')}。{ops.get('music', '')}",
+        f"【11. 调色】参考风格：{item.get('l3') or '写实'}。{ops.get('color', '')}",
+        f"【12. 导出】{ops.get('export', '')}",
+    ]
+    nar = pp.get("narration") if isinstance(pp.get("narration"), dict) else {}
+    if nar.get("copy_template"):
+        lines.append(f"【文案模板（换客户内容）】{nar['copy_template']}")
+    if sl.get("hook_formula"):
+        lines.append(f"【口播/标题钩子公式】{sl['hook_formula']}")
+    if sl.get("storyboard_template"):
+        lines.append(f"【15秒通用分镜骨架】{sl['storyboard_template']}")
+    hs = sl.get("hybrid_spec") if isinstance(sl.get("hybrid_spec"), dict) else {}
+    if hs:
+        lines += [
+            f"【客户实拍层清单】{hs.get('real_shot_checklist') or '—'}（客户配合门槛：{hs.get('client_threshold') or '—'}）",
+            f"【AI 加工层与切换】介入模式：{hs.get('ai_intervention_mode') or '无'}；AI 任务：{hs.get('ai_generation_task') or '无'}；切换机关：{hs.get('transition_trigger') or '无'}",
+            f"【防穿帮约束】{hs.get('consistency_anchor') or '—'}",
+        ]
+    return lines
+
+
 def render_edit_workflow(item: dict, tool_key: str, requirement: str = "", files: list[str] | None = None,
                          platform: str = "") -> dict:
+    """视频（实拍 / 虚实）= 第一层拆解报告 + 第二层执行指令；图片 = 修图排版步骤。"""
     media = "video" if item.get("media_type") == "video" else "image"
     t = get_tool(tool_key) or get_tool(DEFAULT_TOOL[media])
     if not t:
@@ -339,62 +618,26 @@ def render_edit_workflow(item: dict, tool_key: str, requirement: str = "", files
     if files:
         head.append("【客户素材】" + "；".join(f"{f}：按需求放入对应镜头/位置" for f in files))
     sm = t.get("skills_mcp") or {}
-    if isinstance(sm, dict) and (sm.get("preferred") or sm.get("packages")):
-        sm_line = f"【可用 Skills / MCP 操控方式】{sm.get('preferred') or ''}"
-        if sm.get("packages"):
-            sm_line += f"（推荐：{ '、'.join(sm['packages']) }）"
-        head.append(sm_line)
-    if stored_text:
-        return {"tool": t["id"], "tool_name": t["name"], "text": "\n".join(head + ["", stored_text]),
-                "source": "agent"}
-
-    ops = t.get("ops") or {}
+    if isinstance(sm, dict) and (sm.get("preferred") or sm.get("packages") or sm.get("links")):
+        head.append(_skills_line(sm))
     spec = _platform_spec(platform, media)
     sl = item.get("analysis_slots") or {}
-    lines = list(head)
     if media == "video":
-        dur = float(item.get("duration") or 15) or 15
-        dur = min(max(dur, 6), 60)
-        fr = (sl.get("frames") or {}) if isinstance(sl, dict) else {}
-        timeline = sl.get("timeline") if isinstance(sl, dict) and isinstance(sl.get("timeline"), list) else None
-        lines += ["", f"【1. 新建项目】{ops.get('project', '')}。比例 {spec['ratio']}，分辨率 {spec['res']}，30fps。",
-                  f"【2. 导入素材】{ops.get('import', '')}。" + (f"素材：{'、'.join(files)}。" if files else "")]
-        lines.append("【3. 时间线（参考原片节奏）】" + ops.get("cut", ""))
-        if timeline:
-            for seg in timeline:
-                lines.append(f"  {seg.get('start', '')}-{seg.get('end', '')}  {seg.get('desc', '')}")
-        else:
-            a, b = 0, min(3, dur * 0.2)
-            c = dur * 0.75
-            lines += [f"  {_tc(a)}-{_tc(b)}  开场钩子：{fr.get('start') or '参考前帧画面，强冲击特写 + 大字卖点'}",
-                      f"  {_tc(b)}-{_tc(c)}  主体展示：{fr.get('middle') or '参考中帧画面，多角度展示产品/服务细节'}",
-                      f"  {_tc(c)}-{_tc(dur)}  收口转化：{fr.get('end') or '参考尾帧画面，门店/价格/下单引导'}"]
-        if normalize_source_kind(item.get("source_kind")) == "hybrid":
-            segs = _segments(item)
-            lines.append("【3+. 虚实合成】先用 AI 生成下列 AI 镜头/元素（提示词见复刻包），再与实拍素材合成：" + ops.get("composite", ""))
-            for sg in segs:
-                lines.append(f"  {sg.get('start', '')}-{sg.get('end', '')} [{'AI 生成' if sg.get('kind') == 'ai' else '实拍'}] {sg.get('desc', '')}")
-            if not segs:
-                lines.append("  （智能体未给出 segments：请对照 3 帧标出哪些镜头/元素是 AI 生成，哪些是实拍）")
-        lines += [f"【4. 剪辑手法与转场】{item.get('editing_technique') or '快剪卡点'}。{ops.get('transition', '')}；{ops.get('speed', '')}",
-                  f"【5. 字幕】风格：{item.get('subtitle_style') or '大字描边字幕'}。{ops.get('captions', '')}",
-                  f"【6. 配音】音色：{item.get('voice_tone') or '热情亲和口播'}。{ops.get('tts', '')}",
-                  f"【7. 贴纸包装】风格：{item.get('sticker_style') or '促销角标'}。{ops.get('stickers', '')}",
-                  f"【8. 音乐卡点】{ops.get('music', '')}",
-                  f"【9. 调色】参考风格：{item.get('l3') or '写实'}。{ops.get('color', '')}",
-                  f"【10. 导出】{ops.get('export', '')}"]
-        if isinstance(sl, dict) and sl.get("hook_formula"):
-            lines.append(f"【口播/标题钩子公式】{sl['hook_formula']}")
-        if isinstance(sl, dict) and sl.get("storyboard_template"):
-            lines.append(f"【15秒通用分镜骨架】{sl['storyboard_template']}")
-        hs = sl.get("hybrid_spec") if isinstance(sl, dict) and isinstance(sl.get("hybrid_spec"), dict) else {}
-        if hs:
-            lines += [
-                f"【客户实拍层清单】{hs.get('real_shot_checklist') or '—'}（客户配合门槛：{hs.get('client_threshold') or '—'}）",
-                f"【AI 加工层与切换】介入模式：{hs.get('ai_intervention_mode') or '无'}；AI 任务：{hs.get('ai_generation_task') or '无'}；切换机关：{hs.get('transition_trigger') or '无'}",
-                f"【防穿帮约束】{hs.get('consistency_anchor') or '—'}",
-            ]
+        breakdown = render_breakdown(item)
+        title2 = f"━━━━ 第二层 · 执行指令（{t['name']}）━━━━" if breakdown else ""
+        if stored_text:
+            lines = head + breakdown + ["", title2, stored_text] if title2 else head + ["", stored_text]
+            if len(stored_text) < MIN_WORKFLOW_CHARS:
+                lines += ["", "（智能体写的执行指令过短，下面附上按拆解自动生成的通用步骤）"] + _video_steps(item, t, files, spec)
+            return {"tool": t["id"], "tool_name": t["name"], "text": "\n".join(x for x in lines if x is not None),
+                    "source": "agent"}
+        lines = head + breakdown + ["", title2 or "", *_video_steps(item, t, files, spec)]
     else:
+        if stored_text:
+            return {"tool": t["id"], "tool_name": t["name"], "text": "\n".join(head + ["", stored_text]),
+                    "source": "agent"}
+        ops = t.get("ops") or {}
+        lines = list(head)
         lines += ["", f"【1. 新建画布】{ops.get('project', '')}。比例 {spec['ratio']}，尺寸 {spec['res']}。",
                   f"【2. 置入素材】{ops.get('import', '置入客户素材')}" + (f"：{'、'.join(files)}" if files else ""),
                   f"【3. 抠图】{ops.get('cutout', '')}",

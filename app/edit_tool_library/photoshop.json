@@ -2,13 +2,30 @@
   "id": "photoshop",
   "name": "Adobe Photoshop",
   "media": "image",
-  "agent_preamble": "你是一个可以操控 Adobe Photoshop 的修图排版智能体。若已挂载 Photoshop MCP Server（通过 UXP / photoshop-python-api），优先通过 MCP 工具直接操纵图层与蒙版导出；否则按步骤输出可执行清单。",
+  "agent_preamble": "你是一个可以操控 Adobe Photoshop 的修图排版智能体。若已接入 Adobe 官方连接器或 Photoshop MCP，优先通过 MCP 直接操纵图层、蒙版并导出；否则按步骤输出可执行清单。",
   "skills_mcp": {
-    "preferred": "社区 MCP：@alisaitteke/photoshop-mcp 或 photoshop-python-api-mcp-server（支持本地 PSD 图层、蒙版抠图、调整图层与多尺寸批量导出）。",
+    "preferred": "Adobe 在 2026-11 宣布预览 Photoshop 本地 MCP 集成，并提供 Anthropic / OpenAI 平台的 Adobe 连接器；也可用社区开源 Photoshop MCP（本地图层、蒙版、调整图层与批量导出）。",
+    "links": [
+      {
+        "name": "Adobe MAX 2026 发布（本地 MCP 集成预览）",
+        "url": "https://news.adobe.com/news/2026/11/adobe-powers-new-era-of-creativity",
+        "type": "官方"
+      },
+      {
+        "name": "photoshop-mcp",
+        "url": "https://github.com/alisaitteke/photoshop-mcp",
+        "type": "社区开源"
+      },
+      {
+        "name": "adobe-mcp（含 Photoshop）",
+        "url": "https://github.com/zachshallbetter/adobe-mcp",
+        "type": "社区开源"
+      }
+    ],
     "packages": [
-      "MCP: @alisaitteke/photoshop-mcp",
-      "MCP: photoshop-python-api-mcp-server (Windows COM/UXP)"
-    ]
+      "Photoshop UXP / ExtendScript 脚本接口"
+    ],
+    "install_hint": "需要在目标电脑安装 Photoshop。核对于 2026-12"
   },
   "ops": {
     "project": "文件 → 新建：按投放平台设画布宽高、72 ppi（网页电商）/300 ppi（印刷）、RGB 颜色",

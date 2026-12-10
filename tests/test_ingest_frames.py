@@ -13,6 +13,7 @@ def main():
     tmp_data = Path(tempfile.mkdtemp(prefix="linggan-test-"))
     os.environ["LINGGAN_DATA_DIR"] = str(tmp_data)
     os.environ["LINGGAN_CONFIG_FILE"] = str(tmp_data / "linggan.config.json")
+    os.environ["LINGGAN_ASR_PROVIDER"] = "none"
     # config 在 import 时读环境变量，所以要在 import app 之前设好
     from PIL import Image
     from app import db
@@ -45,7 +46,8 @@ def main():
         "prompt": "水果店视频测试提示词", "keywords": "水果店,视频",
         "editing_technique": "快剪卡点", "voice_tone": "温柔女声",
         "subtitle_style": "大字字幕", "sticker_style": "可爱贴纸",
-        "source_url": "https://example.com/test-video"})
+        "source_url": "https://example.com/test-video",
+        "accept_incomplete": True})   # 只测入库与抽帧；拆解完整性规则在 test_video_breakdown.py 里测
     assert vitem["media_type"] == "video"
     assert vitem["duration"] and abs(vitem["duration"] - 6) < 1, vitem["duration"]
     for k in ("frame_start", "frame_middle", "frame_end"):

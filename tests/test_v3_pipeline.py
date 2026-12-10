@@ -60,6 +60,7 @@ def main():
     os.environ["LINGGAN_CREATOR_PASSWORD"] = ""
     os.environ["LINGGAN_RELAY_CACHE_TTL"] = "0"
     os.environ["LINGGAN_RELAY_AUTO_TUNNEL"] = "0"
+    os.environ["LINGGAN_ASR_PROVIDER"] = "none"
     os.environ["LINGGAN_RELAY_CONFIG_PATHS"] = ""
     os.environ["LINGGAN_DDNS_CONFIG_PATH"] = str(tmp / "no_ddns.yaml")
     os.environ["LINGGAN_PUBLIC_URL"] = ""
@@ -133,7 +134,8 @@ def main():
     assert c.get(f"/api/temp-video/{one['temp_video_token']}").status_code == 200
     done = _mcp(c, "complete_inspiration", {"id": one["id"], "temp_video_token": one["temp_video_token"],
                                             "source_kind": "real_shot", "title": "门店一镜到底", "theme": "老板带逛店介绍当季水果",
-                                            "prompt": "水果店老板手持镜头一镜到底逛店", "l1": "实拍剪辑", "l2": "水果店", "l3": "烟火气探店"})
+                                            "prompt": "水果店老板手持镜头一镜到底逛店", "l1": "实拍剪辑", "l2": "水果店", "l3": "烟火气探店",
+                                            "accept_incomplete": True})   # 拆解完整性规则单独在 test_video_breakdown.py 里测
     assert done["ok"] and done["item"]["analysis_status"] == "done"
     assert c.get(f"/api/temp-video/{one['temp_video_token']}").status_code == 404, "回写后临时视频应立即删除"
     print("3. 上传视频抽 3 帧 + 本机文件不删 + 完整视频临时直链用完即删通过")
@@ -162,6 +164,7 @@ def main():
                                   "lighting": "Warm natural light", "style": "photorealistic commercial", "mood": "fresh and juicy"}},
         "recreate_prompts": {"kling": "剥开的砂糖橘在木质台面上，手指缓慢掰开果肉，微距特写缓慢推进，暖色自然光，写实商业风"},
         "edit_workflows": {"jianying": "1. 新建 9:16 项目 2. 导入 3 段素材 ..."},
+        "accept_incomplete": True,
     })
     assert fin["ok"] and fin["item"]["source_kind"] == "real_shot" and fin["item"]["analysis_mode"] == "three_frames", fin
     print("4. 丢个灵感队列 领取→3帧→回写闭环 + 实拍/AI 来源归一化通过")
@@ -318,14 +321,14 @@ def main():
     assert "顶部1/3纯色留白放主标题与价格角标" in img_pack["edit_workflow"]["text"]
     assert img_pack["recreate"]["image_commercial_spec"]["usage_type"] == "小红书爆款封面 3:4"
     hd = _mcp(c, "complete_inspiration", {"id": hy["id"], "source_kind": "hybrid", "l1": "AI创作", "title": "实拍老板 + AI 果园",
-        "prompt": "水果店老板站在 AI 生成的梦幻果园里", "l2": "水果店",
+        "prompt": "水果店老板站在 AI 生成的梦幻果园里", "l2": "水果店", "accept_incomplete": True,
         "analysis_slots": {"segments": [{"start": "00:00", "end": "00:03", "kind": "real", "desc": "老板实拍口播"},
                                         {"start": "00:03", "end": "00:08", "kind": "ai", "desc": "AI 生成金色橙子果园航拍"}]}})
     assert hd["item"]["l1"] == "虚实合成" and hd["item"]["source_kind"] == "hybrid", hd["item"]
     # 验证 is_hybrid + hook_formula + storyboard_template + hybrid_spec 自动联动
     hy2 = _mcp(c, "lingganshengtan", {"file_path": str(user_video), "analysis_capability": "images"})
     hd2 = _mcp(c, "complete_inspiration", {
-        "id": hy2["id"], "is_hybrid": True, "l2": "餐饮美食", "l3": "烟火气探店",
+        "id": hy2["id"], "is_hybrid": True, "l2": "餐饮美食", "l3": "烟火气探店", "accept_incomplete": True,
         "prompt": "第一人称POV，{{核心主体}}在{{环境场景}}中{{核心动态}}，{{人物互动}}",
         "hook_formula": "{{城市/商圈}}爆火的{{核心主体}}，只要{{核心卖点}}！{{转化钩子}}",
         "storyboard_template": "【0-3秒 黄金钩子】特写切入【3-10秒 卖点证明】【10-15秒 行动号召】【音效与BGM】保留ASMR环境音",

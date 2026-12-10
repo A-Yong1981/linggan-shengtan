@@ -1,15 +1,32 @@
 {
   "id": "premiere",
-  "name": "Adobe Premiere Pro（当前本机未安装）",
+  "name": "Adobe Premiere Pro",
   "media": "video",
-  "agent_preamble": "你是一个可以操控 Adobe Premiere Pro 的剪辑智能体。注：用户当前电脑未安装 Premiere Pro，如需使用请先安装桌面版并挂载 UXP + MCP 桥接插件；否则建议改选“剪映专业版”或“Hypit”。",
+  "agent_preamble": "你是一个可以操控 Adobe Premiere Pro 的剪辑智能体。若当前环境已接入 Adobe 官方连接器或 Premiere 本地 MCP，优先用 MCP 编排序列、轨道、字幕与导出；否则按下面 Premiere 菜单逐步执行。",
   "skills_mcp": {
-    "preferred": "社区 MCP：Adobe_Premiere_Pro_MCP / premiere-mcp（Node.js stdio MCP + Premiere UXP 插件执行序列、轨道与导出的异步 JS API）。",
-    "packages": [
-      "MCP: Adobe_Premiere_Pro_MCP (UXP plugin bridge)",
-      "脚本接口: Premiere UXP API (require('premierepro')) / 遗留 ExtendScript"
+    "preferred": "Adobe 在 2026-11 Adobe MAX 宣布预览 Premiere 等 Creative Cloud 应用的本地 MCP 集成，并在 Anthropic、OpenAI 平台提供 Adobe 连接器；正式可用前也可用社区开源 Premiere MCP（UXP 插件桥接）。",
+    "links": [
+      {
+        "name": "Adobe MAX 2026 发布（本地 MCP 集成预览）",
+        "url": "https://news.adobe.com/news/2026/11/adobe-powers-new-era-of-creativity",
+        "type": "官方"
+      },
+      {
+        "name": "premiere-pro-mcp",
+        "url": "https://github.com/leancoderkavy/premiere-pro-mcp",
+        "type": "社区开源"
+      },
+      {
+        "name": "adobe-mcp（含 Premiere / Photoshop / AE）",
+        "url": "https://github.com/zachshallbetter/adobe-mcp",
+        "type": "社区开源"
+      }
     ],
-    "install_hint": "本机未检测到 Premiere Pro 安装记录；若目标设备已安装可用 UXP MCP 自动编排序列。"
+    "packages": [
+      "Premiere UXP API（require('premierepro')）",
+      "遗留 ExtendScript"
+    ],
+    "install_hint": "需要在目标电脑安装 Premiere Pro 并按所选 MCP 的 README 安装 UXP 插件。核对于 2026-12"
   },
   "ops": {
     "project": "文件 → 新建 → 项目与序列，设置帧尺寸、帧率 30fps 与方形像素 1.0",

@@ -2,15 +2,22 @@
   "id": "hypit",
   "name": "Hypit（AI 原生 SVML 视频工程）",
   "media": "video",
-  "agent_preamble": "你是一个使用 Hypit（SVML / SVS / SVRun 视频编程系统，本机路径 D:\\AiData\\hypit）的 AI 导演与剪辑智能体。不要用传统拖拽思维：优先加载 hypit Skill，用 Script + SVML 组件编写工程，通过 hypit CLI 编译、预览与无头 Chromium 渲染出片。",
+  "agent_preamble": "你是一个使用 Hypit（SVML / SVS / SVRun 视频编程系统，开源项目 https://github.com/hypit-ai/hypit）的 AI 导演与剪辑智能体。不要用传统拖拽思维：先确认已安装 hypit Skill（没有就执行 npx skills add hypit-ai/hypit -g），用 Script + SVML 组件编写工程，通过 hypit CLI 编译、预览与无头 Chromium 渲染出片。视频工程可以放在任意目录。",
   "skills_mcp": {
-    "preferred": "调用本地已安装的 hypit Skill（D:\\AiData\\hypit\\skills\\hypit\\SKILL.md）与 hypit CLI，直接生成 .svml 工程并编译渲染，无需人工点击桌面界面。",
-    "packages": [
-      "Skill: hypit (npx skills add hypit-ai/hypit -g)",
-      "组件: audio-track / caption-fine / visual-clips / timeline",
-      "生成与抠像组件: seedance / seedream / gpt-image / volcengine-matting / whisperx"
+    "preferred": "安装官方 hypit Skill 后由智能体直接生成 .svml 工程并编译渲染（首次使用时智能体会检查并准备 Hypit 可执行文件），无需人工点击界面。",
+    "links": [
+      {
+        "name": "Hypit 官方仓库与文档",
+        "url": "https://github.com/hypit-ai/hypit",
+        "type": "官方"
+      }
     ],
-    "install_hint": "本机已存在 D:\\AiData\\hypit（Node 22.15+ / pnpm 10.33）；使用 hypit auth 管理凭据，hypit plan 预估费用，hypit build 渲染。"
+    "packages": [
+      "安装 Skill：npx skills add hypit-ai/hypit -g",
+      "组件：audio-track / caption-fine / visual-clips / timeline",
+      "生成与抠像组件：seedance / seedream / gpt-image / volcengine-matting / whisperx"
+    ],
+    "install_hint": "按官方仓库 README 准备 Node.js 环境；hypit auth 管理模型服务凭据，hypit plan 预估费用，hypit build 渲染。核对于 2026-12"
   },
   "ops": {
     "project": "在目标工程目录创建 Brief、Treatment 与入口 .svml 文件；Canvas 显式配置画布比例（9:16 1080x1920 或 16:9 1920x1080）与 Timeline 帧率（30fps）",

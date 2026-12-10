@@ -66,3 +66,67 @@ def extract_frames(video_path: Path, out_dir: Path) -> dict:
         subprocess.run(cmd, capture_output=True, timeout=120, check=True)
         result[key] = str(out_file)
     return result
+
+
+def _scene_times(video_path: Path, threshold: float = 0.30, timeout: int = 180) -> list[float]:
+    """用 ffmpeg 场景检测找镜头切换点（秒）。失败返回空列表。"""
+    import re
+    import subprocess
+    cmd = [_find_bin("ffmpeg"), "-hide_banner", "-nostats", "-i", str(video_path),
+           "-vf", f"scale=320:-2,select='gt(scene,{threshold})',showinfo", "-an", "-f", "null", "-"]
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=timeout)
+    except Exception:
+        return []
+    return [float(m.group(1)) for m in re.finditer(r"pts_time:([0-9.]+)", p.stderr or "")]
+
+
+def extract_keyframes(video_path: Path, out_dir: Path, duration: float = 0, min_n: int = 6, max_n: int = 12) -> list[dict]:
+    """按镜头切换多抽关键帧（让智能体看清镜头节奏、字幕和贴纸出现的时间）。
+
+    镜头切换点 + 均匀补点，相邻 0.8 秒内去重，最多 max_n 张，480p JPG，文件名 kf_01.jpg…
+    返回 [{"t": 秒, "path": 绝对路径, "kind": "scene" | "uniform"}]，按时间排序。
+    """
+    import subprocess
+    out_dir.mkdir(parents=True, exist_ok=True)
+    ffmpeg = _find_bin("ffmpeg")
+    dur = duration or get_duration(video_path) or 6.0
+    scenes = [t for t in _scene_times(video_path) if 0.2 < t < dur - 0.2]
+    cand = [(0.3, "uniform")] + [(t, "scene") for t in scenes]
+    if len(cand) < min_n:
+        step = dur / (min_n + 1)
+        cand += [(step * (i + 1), "uniform") for i in range(min_n)]
+    cand.sort()
+    picked: list[tuple[float, str]] = []
+    for t, kind in cand:
+        if not picked or t - picked[-1][0] >= 0.8:
+            picked.append((t, kind))
+    if len(picked) > max_n:   # 太多：均匀挑 max_n 个，首尾保留
+        idx = sorted({round(i * (len(picked) - 1) / (max_n - 1)) for i in range(max_n)})
+        picked = [picked[i] for i in idx]
+    for old in out_dir.glob("kf_*.jpg"):
+        old.unlink(missing_ok=True)
+    out = []
+    for i, (t, kind) in enumerate(picked, 1):
+        f = out_dir / f"kf_{i:02d}.jpg"
+        cmd = [ffmpeg, "-y", "-ss", str(round(t, 3)), "-i", str(video_path), "-frames:v", "1",
+               "-vf", "scale=-2:480", "-q:v", "4", str(f)]
+        try:
+            subprocess.run(cmd, capture_output=True, timeout=60, check=True)
+        except Exception:
+            continue
+        if f.is_file():
+            out.append({"t": round(t, 2), "path": str(f), "kind": kind})
+    return out
+
+
+def extract_audio_wav(video_path: Path, out_file: Path, max_seconds: int = 600) -> bool:
+    """抽 16k 单声道 WAV 给语音转写用（用完由调用方删除）。没有音轨返回 False。"""
+    import subprocess
+    cmd = [_find_bin("ffmpeg"), "-y", "-hide_banner", "-i", str(video_path), "-vn", "-ac", "1", "-ar", "16000",
+           "-t", str(max_seconds), "-f", "wav", str(out_file)]
+    try:
+        p = subprocess.run(cmd, capture_output=True, timeout=180)
+    except Exception:
+        return False
+    return p.returncode == 0 and out_file.is_file() and out_file.stat().st_size > 2000

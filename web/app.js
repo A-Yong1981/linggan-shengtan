@@ -1136,6 +1136,7 @@ async function show(id){
       ${(it.analysis_slots||{}).cn_prompt_template?`<h3>🧩 中文复刻模板 <small>（${(it.analysis_slots.cn_prompt_template_source==='auto')?'按规则自动占位符化：{{核心主体}} 等替换成客户的内容':'智能体 / 创作者撰写'}）</small>
         <button type="button" class="btn-ghost sm" data-t="${escHtml(it.analysis_slots.cn_prompt_template)}" onclick="copyToClipboard(this.dataset.t,'已复制模板')">复制</button></h3><pre>${escHtml(it.analysis_slots.cn_prompt_template)}</pre>`:''}
       <p class="muted">剪辑手法：${escHtml(it.editing_technique||'—')} ｜ 配音：${escHtml(it.voice_tone||'—')} ｜ 字幕：${escHtml(it.subtitle_style||'—')} ｜ 贴纸：${escHtml(it.sticker_style||'—')}</p>
+      ${renderBreakdown(it)}
       ${(()=>{
         const sl = it.analysis_slots || {};
         const hs = sl.hybrid_spec || {};
@@ -1214,16 +1215,16 @@ async function genPack(id){
   const srcLabel = s => s==='agent' ? '智能体按模型优化' : '模板填充（可让智能体按提示词库重写）';
   out.innerHTML = `<div class="pack-box"><div class="pack-head"><b>🎨 ${escHtml(rc.model_name||'')} 提示词</b><small>${escHtml(srcLabel(rc.source))}</small>
       <span><button type="button" class="btn-ghost sm" onclick="copyRecreate()">复制</button>
-      <button type="button" class="btn-ghost sm" onclick="ratePack('${escHtml(id)}','recreate:${escHtml(rc.model||'')}',1)">👍 好用</button>
-      <button type="button" class="btn-ghost sm" onclick="ratePack('${escHtml(id)}','recreate:${escHtml(rc.model||'')}',-1)">👎</button></span></div>
+      <button type="button" class="btn-ghost sm rate-btn" onclick="ratePack('${escHtml(id)}','recreate:${escHtml(rc.model||'')}',1)">${ICON_THUMB_UP} 好用</button>
+      <button type="button" class="btn-ghost sm rate-btn" title="不好用" onclick="ratePack('${escHtml(id)}','recreate:${escHtml(rc.model||'')}',-1)">${ICON_THUMB_DOWN} 不好用</button></span></div>
       <pre>${escHtml(rc.text||'')}</pre>
       ${rc.negative?`<p class="muted">负向提示词：${escHtml(rc.negative)}</p>`:''}
       ${rc.note?`<p class="warn">${escHtml(rc.note)}</p>`:''}
       ${rc.params&&rc.params.syntax?`<p class="muted">参数：${escHtml(rc.params.syntax)}</p>`:''}</div>
     ${ew?`<div class="pack-box"><div class="pack-head"><b>🎬 AI 操控 ${escHtml(ew.tool_name||'')} 工作流</b><small>${escHtml(srcLabel(ew.source))}</small>
       <span><button type="button" class="btn-ghost sm" onclick="copyToClipboard(lastPack.edit_workflow.text, '已复制工作流')">复制</button>
-      <button type="button" class="btn-ghost sm" onclick="ratePack('${escHtml(id)}','edit:${escHtml(ew.tool||'')}',1)">👍 好用</button>
-      <button type="button" class="btn-ghost sm" onclick="ratePack('${escHtml(id)}','edit:${escHtml(ew.tool||'')}',-1)">👎</button></span></div>
+      <button type="button" class="btn-ghost sm rate-btn" onclick="ratePack('${escHtml(id)}','edit:${escHtml(ew.tool||'')}',1)">${ICON_THUMB_UP} 好用</button>
+      <button type="button" class="btn-ghost sm rate-btn" title="不好用" onclick="ratePack('${escHtml(id)}','edit:${escHtml(ew.tool||'')}',-1)">${ICON_THUMB_DOWN} 不好用</button></span></div>
       <pre>${escHtml(ew.text||'')}</pre></div>`:''}
     <p id="rateMsg" class="muted"></p>`;
 }
@@ -1465,3 +1466,121 @@ async function openHistory(id){
   if(d.ok) renderProposal(d.proposal);
 }
 function copyText(elId){ copyToClipboard(document.getElementById(elId)?.textContent || '', '已复制到剪贴板！'); }
+
+
+// ---------- 实拍视频拆解报告（v3.3）----------
+// 评价按钮用内联 SVG：不依赖系统 emoji 字体（部分 Windows 字体下 👎 会显示成白色 / 单色）
+const ICON_THUMB_UP = '<svg class="rate-ico" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="#16a34a" d="M2 21h4V9H2v12zm20-11a2 2 0 0 0-2-2h-6.3l1-4.6.03-.32a1.5 1.5 0 0 0-.44-1.06L13.2 1 6.6 7.6A2 2 0 0 0 6 9v10a2 2 0 0 0 2 2h9a2 2 0 0 0 1.84-1.22l3.02-7.05A2 2 0 0 0 22 12v-2z"/></svg>';
+const ICON_THUMB_DOWN = '<svg class="rate-ico" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="#dc2626" d="M22 3h-4v12h4V3zM2 14a2 2 0 0 0 2 2h6.3l-1 4.6-.03.32c0 .4.17.78.44 1.06L10.8 23l6.6-6.6A2 2 0 0 0 18 15V5a2 2 0 0 0-2-2H7a2 2 0 0 0-1.84 1.22L2.14 11.27A2 2 0 0 0 2 12v2z"/></svg>';
+const CT_LABEL = {event:'突发 / 不可重拍（只拆后期包装）', staged:'可重拍（后期包装 + 拍摄手法）'};
+const PP_LABEL = [['editing_tricks','✂️ 剪辑包装手法'],['visual_effects','✨ 画面特效'],['captions','🔤 字幕特效'],['stickers','🏷️ 贴纸特效'],
+  ['voice','🎙️ 配音音色'],['sfx','🔔 音效'],['bgm','🎵 背景音乐'],['narration','📝 配音叙事文案']];
+const SH_LABEL = [['shot_list','镜头清单'],['camera_setup','机位与运镜'],['talent','出镜方式'],['product_display','产品展示'],
+  ['scene_lighting','场景与光线'],['performance','表演与口播节奏'],['client_shoot_script','给客户的拍摄脚本']];
+const BD_CN = {how:'做法',params:'参数',position:'位置',motion:'动效',purpose:'作用',style:'样式',speaker:'说话人',size:'景别',
+  camera:'机位/运镜',talent:'人物',duration:'时长',source:'声音来源',timbre:'音色',pace:'语速',emotion:'情绪',mix:'混音',
+  tts_suggestion:'推荐配音音色',bpm_feel:'节奏',entry:'进入',beat_sync:'卡点',ducking:'人声闪避',title_bar:'顶部标题条',
+  subtitle:'底部字幕',emphasis:'关键词强调',items:'屏幕文字',font:'字体',transcript:'逐句文案',structure:'叙事结构',
+  copy_template:'可复用文案模板'};
+const BD_MAIN = ['trick','effect','element','sound','text','line','shot'];
+function bdEmpty(v){
+  if(v===null||v===undefined) return true;
+  if(typeof v==='string') return !v.trim();
+  if(Array.isArray(v)) return !v.some(x=>!bdEmpty(x));
+  if(typeof v==='object') return Object.values(v).every(bdEmpty);
+  return false;
+}
+function bdEv(ev){ return ev ? ` <span class="bd-ev ${ev.includes('推断')?'guess':'seen'}">${escHtml(ev)}</span>` : ''; }
+function bdEntry(x){
+  if(x===null||typeof x!=='object') return escHtml(String(x));
+  const t = x.t || x.time || '';
+  const main = BD_MAIN.map(k=>x[k]).filter(Boolean).join('；');
+  const rest = Object.entries(x).filter(([k,v])=>!['t','time','evidence',...BD_MAIN].includes(k) && !bdEmpty(v))
+    .map(([k,v])=>`${BD_CN[k]||k}：${typeof v==='object'?JSON.stringify(v):v}`).join('；');
+  return `${t?`<code>${escHtml(String(t))}</code> `:''}${escHtml(main)}${rest?` <span class="muted">${escHtml(rest)}</span>`:''}${bdEv(x.evidence)}`;
+}
+function bdVal(v){
+  if(bdEmpty(v)) return '<span class="muted">—</span>';
+  if(Array.isArray(v)) return '<ul class="bd-list">' + v.filter(x=>!bdEmpty(x)).map(x=>`<li>${bdEntry(x)}</li>`).join('') + '</ul>';
+  if(typeof v==='object') return '<div class="bd-kv">' + Object.entries(v).filter(([k,x])=>k!=='evidence' && !bdEmpty(x))
+    .map(([k,x])=>`<div><b>${escHtml(BD_CN[k]||k)}：</b>${(typeof x==='object')?bdVal(x):escHtml(String(x))}</div>`).join('') + bdEv(v.evidence) + '</div>';
+  return escHtml(String(v));
+}
+function renderBreakdown(it){
+  if(it.media_type!=='video' || !['real_shot','hybrid'].includes(it.source_kind||'')) return '';
+  const sl = it.analysis_slots || {};
+  const ct = sl.content_type || '';
+  const pp = sl.post_production || {};
+  const sh = sl.shooting || {};
+  const kfs = sl.keyframes || [];
+  const tr = sl.transcript || {};
+  const miss = sl.breakdown_missing || [];
+  const sel = `<select id="ctSel"><option value="" ${!ct?'selected':''}>未判定</option>
+      <option value="event" ${ct==='event'?'selected':''}>${CT_LABEL.event}</option>
+      <option value="staged" ${ct==='staged'?'selected':''}>${CT_LABEL.staged}</option></select>
+    <button type="button" class="btn-ghost sm" onclick="saveContentType('${escHtml(it.id)}')">保存</button> <span id="ctMsg" class="muted"></span>`;
+  let h = `<div class="bd-box"><h3>🎬 实拍视频拆解报告 <small>（第一层：与用什么软件无关）</small></h3>
+    <p><b>内容类型：</b>${sel}${sl.content_type_reason?`<br><span class="muted">理由：${escHtml(sl.content_type_reason)}</span>`:''}</p>`;
+  if(miss.length) h += `<p class="warn">⚠ 待补充：${miss.map(escHtml).join('；')}</p>`;
+  if(kfs.length) h += `<div class="kf-row">${kfs.map((k,i)=>`<figure><img src="${escHtml(fileUrl(k.path))}" onclick="openLightbox(this.src)" loading="lazy"><figcaption>${escHtml(String(k.t))}s${k.kind==='scene'?' · 切镜':''}</figcaption></figure>`).join('')}</div>`;
+  const anyPP = PP_LABEL.some(([k])=>!bdEmpty(pp[k]));
+  if(anyPP){
+    h += '<div class="bd-grid">' + PP_LABEL.map(([k,label])=>`<div class="bd-item${bdEmpty(pp[k])?' bd-missing':''}"><h4>${label}</h4>${bdVal(pp[k])}</div>`).join('') + '</div>';
+  }else{
+    h += '<p class="muted">智能体还没有回写后期包装拆解（字幕 / 贴纸 / 配音 / 音效 / 叙事文案）。</p>';
+  }
+  if(ct==='staged'){
+    h += '<h4 style="margin:10px 0 4px">📷 拍摄手法</h4><div class="bd-grid">' + SH_LABEL.map(([k,label])=>`<div class="bd-item${bdEmpty(sh[k])?' bd-missing':''}"><h4>${label}</h4>${bdVal(sh[k])}</div>`).join('') + '</div>';
+  }
+  if((tr.segments||[]).length){
+    h += `<details style="margin-top:8px"><summary>🎙️ 自动语音转写（${escHtml(tr.engine||'')}，${tr.segments.length} 句，未经校对）</summary><pre>${escHtml(tr.segments.map(s=>`[${s.start}-${s.end}s] ${s.text}`).join('\n'))}</pre></details>`;
+  }else if(tr.note){
+    h += `<p class="muted">🎙️ 自动语音转写：${escHtml(tr.note)}</p>`;
+  }
+  return h + '</div>';
+}
+async function saveContentType(id){
+  const v = document.getElementById('ctSel').value;
+  const r = await fetch('/api/items/'+encodeURIComponent(id)+'/meta', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({content_type:v})});
+  const d = await r.json();
+  const m = document.getElementById('ctMsg'); if(m) m.textContent = d.ok ? '已保存' : ('失败：'+(d.error||r.status));
+  if(d.ok){ const i = items.findIndex(x=>x.id===id); if(i>=0) items[i] = {...items[i], ...d}; show(id); }
+}
+
+// ---------- 语音转写设置 ----------
+async function loadAsrConfig(){
+  const box = document.getElementById('asrBox'), badge = document.getElementById('asrBadge');
+  if(!box) return;
+  let d; try{ d = await (await fetch('/api/asr-config')).json(); }catch(_){ return; }
+  if(!d.ok){ if(badge) badge.textContent = '需先解锁创作者工作台'; return; }
+  const c = d.config || {};
+  if(badge){ badge.textContent = d.engine ? ('已启用：' + d.engine) : '未启用'; badge.style.color = d.engine ? '#16a34a' : '#64748b'; }
+  const opt = (v,l)=>`<option value="${v}" ${c.provider===v?'selected':''}>${l}</option>`;
+  box.innerHTML = `
+    <p class="muted" style="margin:2px 0 8px">领取实拍视频时，自动把口播 / 原声转成带时间点的文字，智能体用它拆配音文案和叙事结构。临时音频用完即删。没配置也能用，配音文案会标“推断”。</p>
+    <div class="set-row"><span style="min-width:96px">转写方式</span><select id="asrProvider" class="set-input">
+      ${opt('auto','自动（填了地址用接口，否则用本机 faster-whisper）')}${opt('openai_compat','OpenAI 兼容接口')}${opt('faster_whisper','本机 faster-whisper')}${opt('none','不转写')}</select></div>
+    <div class="set-row"><span style="min-width:96px">接口地址</span><input id="asrUrl" class="set-input" style="flex:1" value="${escHtml(c.url||'')}" placeholder="http://局域网IP:端口/v1/audio/transcriptions"></div>
+    <div class="set-row"><span style="min-width:96px">模型名</span><input id="asrModel" class="set-input" style="flex:1" value="${escHtml(c.model||'')}" placeholder="接口：whisper-1 / SenseVoiceSmall；本机：small / medium"></div>
+    <div class="set-row"><span style="min-width:96px">API Key</span><input id="asrKey" type="password" class="set-input" style="flex:1" value="" placeholder="${c.has_api_key?'已保存（留空不修改）':'局域网服务一般不需要'}"></div>
+    <div class="set-row"><button type="button" class="set-btn" onclick="testAsrConfig()">测试</button>
+      <button type="button" class="set-btn primary" onclick="saveAsrConfig()">保存</button> <span id="asrMsg" class="muted"></span></div>
+    <p class="muted" style="margin:4px 0 0">本机 faster-whisper：${d.faster_whisper_installed?'已安装':'未安装（需要时运行 pip install faster-whisper，首次转写会下载模型）'}</p>`;
+}
+async function saveAsrConfig(){
+  const body = {provider: document.getElementById('asrProvider').value, url: document.getElementById('asrUrl').value.trim(),
+    model: document.getElementById('asrModel').value.trim(), api_key: document.getElementById('asrKey').value.trim()};
+  const r = await fetch('/api/asr-config', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  const d = await r.json();
+  document.getElementById('asrMsg').textContent = d.ok ? ('已保存：' + (d.engine || '未启用')) : ('失败：'+(d.error||r.status));
+  if(d.ok) setTimeout(loadAsrConfig, 600);
+}
+async function testAsrConfig(){
+  const m = document.getElementById('asrMsg'); m.textContent = '测试中…';
+  const d = await (await fetch('/api/asr-config/test', {method:'POST'})).json();
+  m.textContent = d.ok ? `✓ ${d.engine}${d.reachable===false?'（接口连不上）':''}` : `✗ ${d.engine || '未启用'}${d.error?'：'+d.error:''}`;
+}
+
+// 打开设置 / 进入工作台时，向量设置加载完顺带加载语音转写设置
+const _loadVectorConfigOrig = loadVectorConfig;
+loadVectorConfig = async function(){ await _loadVectorConfigOrig(); loadAsrConfig(); };

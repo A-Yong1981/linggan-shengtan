@@ -50,6 +50,14 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "timeout": 10,
         "image_enabled": True,
     },
+    "asr": {
+        "provider": "auto",              # auto | openai_compat | faster_whisper | none
+        "url": "",                       # OpenAI 兼容转写接口，如 http://192.168.68.200:9000/v1/audio/transcriptions
+        "model": "",                     # openai_compat 的模型名；faster_whisper 的模型大小（small / medium）
+        "api_key": "",
+        "language": "zh",
+        "timeout": 120,
+    },
     "relay": {
         "active_mode": "auto",  # auto | cloudflare | ddns | none
         "cloudflare_url": "",

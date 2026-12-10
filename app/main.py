@@ -151,7 +151,7 @@ def _is_creator_only_request(request: Request) -> bool:
     if p.startswith(("/api/relay", "/api/storage", "/api/ai-config", "/api/resolver-config",
                      "/api/autostart", "/api/admin/", "/api/temp-video", "/api/tasks", "/api/library",
                      "/api/memory", "/api/mcp-status", "/api/mcp-auth", "/api/mcp-clients", "/api/vector-config",
-                     "/api/config/")):
+                     "/api/asr-config", "/api/config/")):
         return True
     if p.startswith("/api/proposals") and (m != "POST" or p != "/api/proposals"):
         return True
@@ -590,6 +590,39 @@ async def vector_config_test(request: Request):
     from .vector_memory import test_services
     body = await request.json() or {}
     return await run_in_threadpool(test_services, body)
+
+
+@app.get("/api/asr-config")
+def asr_config_get():
+    from .transcribe import asr_cfg, engine, _has_faster_whisper
+    c = asr_cfg()
+    return {"ok": True, "config": {**{k: v for k, v in c.items() if k != "api_key"}, "has_api_key": bool(c["api_key"])},
+            "engine": engine() or "", "faster_whisper_installed": _has_faster_whisper()}
+
+
+@app.post("/api/asr-config")
+async def asr_config_save(request: Request):
+    from .settings import save_settings
+    body = await request.json() or {}
+    patch = {}
+    if str(body.get("provider") or "") in ("auto", "openai_compat", "faster_whisper", "none"):
+        patch["provider"] = body["provider"]
+    for k in ("url", "model", "language"):
+        if k in body:
+            patch[k] = str(body.get(k) or "").strip()
+    if str(body.get("api_key") or "").strip():          # 留空 = 不改原密钥
+        patch["api_key"] = str(body["api_key"]).strip()
+    if body.get("clear_api_key"):
+        patch["api_key"] = ""
+    if patch:
+        save_settings({"asr": patch})
+    return asr_config_get()
+
+
+@app.post("/api/asr-config/test")
+async def asr_config_test():
+    from .transcribe import test_asr
+    return await run_in_threadpool(test_asr)
 
 
 def _image_hits_payload(request: Request, hits: list[dict]) -> list[dict]:

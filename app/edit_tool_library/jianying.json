@@ -1,16 +1,27 @@
 {
   "id": "jianying",
-  "name": "剪映专业版（6.0.1 / 8.9 桌面端）",
+  "name": "剪映专业版（桌面端）",
   "media": "video",
-  "agent_preamble": "你是一个可以操控剪映专业版（桌面端 6.0.1 / 本机 8.9.0）的剪辑智能体。若已接入剪映 MCP / 草稿库（如 VectCutAPI / pyJianYingDraft），优先直接生成草稿文件写入本机草稿目录并在客户端打开微调导出；未接入 MCP 时严格按下面剪映菜单指导操作。",
+  "agent_preamble": "你是一个可以操控剪映专业版（桌面端）的剪辑智能体。剪映官方暂未公开 MCP；若已接入社区草稿工具（VectCutAPI / pyJianYingDraft），优先直接生成剪映草稿并在客户端打开微调导出；未接入时严格按下面剪映菜单指导操作。",
   "skills_mcp": {
-    "preferred": "优先使用剪映草稿 MCP / 库直接写入本地草稿文件夹（%LOCALAPPDATA%\\JianyingPro\\User Data\\Projects\\com.lveditor.draft\\）：6.0.1 兼容 pyJianYingDraft 全功能（含 uiautomation 自动导出）；8.9+ 推荐使用 VectCutAPI（stdio MCP）或 pyJianYingDraft 生成 draft_content.json 后在客户端点导出。",
-    "packages": [
-      "MCP: VectCutAPI (add_video / add_audio / add_subtitle / save_draft)",
-      "MCP/Python库: pyJianYingDraft / JianYing-AutoEdit-MCP",
-      "Skill: cutcli / jianying-editor-skill"
+    "preferred": "剪映官方暂未公开 MCP（核对于 2026-12 未查到）。可用社区开源方案生成剪映草稿：VectCutAPI（含 MCP Server 与 Skill）或 pyJianYingDraft（Python 库）。草稿写入剪映的草稿位置（在剪映“全局设置 → 草稿位置”查看），再在客户端打开导出。",
+    "links": [
+      {
+        "name": "VectCutAPI（MCP Server + Skill）",
+        "url": "https://github.com/sun-guannan/VectCutAPI",
+        "type": "社区开源"
+      },
+      {
+        "name": "pyJianYingDraft",
+        "url": "https://github.com/GuanYixuan/pyJianYingDraft",
+        "type": "社区开源"
+      }
     ],
-    "install_hint": "检测到本机同时安装：剪映专业版 8.9.0.13361 与 CapCut 8.9.1.3802；用户工作流亦兼容剪映 6.0.1 草稿与自动导出。"
+    "packages": [
+      "VectCutAPI MCP 工具：add_video / add_audio / add_subtitle / add_text / add_effect / save_draft",
+      "pyJianYingDraft：轨道、片段、文字、特效、关键帧写入 draft_content.json"
+    ],
+    "install_hint": "社区工具对剪映新版本的兼容性以各自仓库 README 为准；不同剪映版本草稿格式可能不同，先用小工程试一次。"
   },
   "ops": {
     "project": "启动页点「开始创作」→ 播放器下方点击「比例」选择 9:16 / 16:9 / 1:1 → 右上角「草稿设置」设定分辨率 1080P、帧率 30fps",

@@ -32,6 +32,7 @@ def main():
     os.environ["LINGGAN_DATA_DIR"] = str(tmp_dir / "data")
     os.environ["LINGGAN_CONFIG_FILE"] = str(tmp_dir / "linggan.config.json")
     os.environ["LINGGAN_MCP_REQUIRE_AUTH"] = "0"
+    os.environ["LINGGAN_ASR_PROVIDER"] = "none"
     os.environ["LINGGAN_RELAY_CACHE_TTL"] = "0"
     os.environ["LINGGAN_RELAY_AUTO_TUNNEL"] = "0"
     os.environ["LINGGAN_RELAY_CONFIG_PATHS"] = ""

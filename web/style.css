@@ -186,3 +186,19 @@ pre.note{background:#fefce8;border-color:#fef08a}
 .sim-card{flex:none;width:110px;cursor:pointer;font-size:12px;text-align:center}
 .sim-card img{width:110px;height:110px;object-fit:cover;border-radius:8px;display:block;margin-bottom:3px}
 .sim-card small{display:block;color:#94a3b8}
+
+/* v3.3 实拍视频拆解报告 */
+.rate-btn{display:inline-flex;align-items:center;gap:4px}
+.rate-ico{flex:none;vertical-align:-2px}
+.bd-box{background:#fffdf7;border:1px solid #fde68a;border-radius:10px;padding:10px 12px;margin:10px 0;font-size:13px;line-height:1.6}
+.bd-box h3{margin:0 0 6px}.bd-box h4{margin:0 0 4px;font-size:13px}
+.bd-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:8px}
+.bd-item{background:#fff;border:1px solid #e2e8f0;border-radius:8px;padding:8px}
+.bd-item.bd-missing{border-style:dashed;opacity:.75}
+.bd-list{margin:0;padding-left:18px}.bd-list li{margin:2px 0}
+.bd-kv div{margin:2px 0}
+.bd-ev{display:inline-block;font-size:11px;padding:0 6px;border-radius:8px;margin-left:4px}
+.bd-ev.seen{background:#dcfce7;color:#166534}.bd-ev.guess{background:#fef3c7;color:#92400e}
+.kf-row{display:flex;gap:6px;overflow-x:auto;padding:4px 0 8px}
+.kf-row figure{margin:0;flex:none;text-align:center}.kf-row img{height:110px;border-radius:6px;cursor:zoom-in;display:block}
+.kf-row figcaption{font-size:11px;color:#64748b}

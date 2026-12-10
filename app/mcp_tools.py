@@ -64,6 +64,11 @@ _ANALYSIS_PROPS = {
     "hybrid_spec": {"type": "object", "description": "实拍/虚实视频适用：虚实分层复刻清单：{ai_intervention_mode, real_shot_checklist, ai_generation_task, transition_trigger, consistency_anchor, client_threshold}"},
     "recreate_prompts": {"type": "object", "description": "按模型 id 写的复刻/生成提示词，如 {\"kling\": \"...\", \"midjourney\": {\"text\": \"...\", \"negative\": \"...\"}}"},
     "edit_workflows": {"type": "object", "description": "实拍素材必填：按剪辑/修图软件 id 写的 AI 操控指令，如 {\"jianying\": \"...\", \"premiere\": \"...\"}"},
+    "content_type": {"type": "string", "description": "实拍/虚实视频必填：event（突发/不可重拍，只拆后期包装）/ staged（探店、摆拍、试吃、试用、试穿等可重拍，后期包装+拍摄手法）"},
+    "content_type_reason": _S,
+    "post_production": {"type": "object", "description": "实拍/虚实视频必填·后期包装拆解（每条带 t 时间点与 evidence 看到/听到/推断）：{editing_tricks[], visual_effects[], captions{title_bar, subtitle, emphasis, items[]}, stickers[], voice{source, speaker, timbre, pace, emotion, mix, tts_suggestion}, sfx[], bgm{style, bpm_feel, entry, beat_sync, ducking}, narration{transcript[{t, speaker, line}], structure, copy_template}}"},
+    "shooting": {"type": "object", "description": "content_type=staged 必填·拍摄手法：{shot_list[{t, shot, size, camera, talent, duration}], camera_setup, talent, product_display, scene_lighting, performance, client_shoot_script}"},
+    "accept_incomplete": {"type": "boolean", "description": "拆解确实无法补齐（如视频无声）时设为 true 强制完成，并在 analysis_error 说明原因；默认缺项会被退回"},
     "analysis_mode": {"type": "string", "description": "agent_full_video / three_frames / image / cover_only"},
     "analysis_error": _S,
 }
@@ -89,10 +94,11 @@ TOOLS = [
      "description": f"列出“丢个灵感”待处理任务。当用户说「{DROP_TASK_TRIGGER}」时首先调用本工具，然后逐条 claim_inspiration → 拆解 → complete_inspiration。",
      "inputSchema": {"type": "object", "properties": {"limit": {"type": "integer"}}}},
     {"name": "claim_inspiration",
-     "description": "领取一条待处理灵感：后端解析链接、下载临时媒体、抽前/中/尾 3 帧。analysis_capability='video'（你能看完整视频）时返回 15 分钟内有效、用完即删的 temp_video_url；'images' 时立即删除临时视频，只返回 3 帧。返回 instructions 与 required_outputs（按图片/视频 × AI 生成/实拍需要产出的复刻提示词与剪辑工作流）。",
+     "description": "领取一条待处理灵感：后端解析链接、下载临时媒体、抽前/中/尾 3 帧，视频还会按镜头切换多抽关键帧（item.keyframes）并自动语音转写（item.transcript，需配置）。analysis_capability='video'（你能看完整视频）时返回 15 分钟内有效、用完即删的 temp_video_url；'images' 时立即删除临时视频，只返回 3 帧。返回 instructions 与 required_outputs（按图片/视频 × AI 生成/实拍需要产出的复刻提示词与剪辑工作流）。",
      "inputSchema": {"type": "object", "properties": {"id": _S, "analysis_capability": {"type": "string", "description": "video / images"}}, "required": ["id"]}},
     {"name": "complete_inspiration",
-     "description": "回写拆解结果并把任务标记为完成；带 temp_video_token 时立即删除临时视频。AI 生成素材写 recreate_prompts；实拍素材同时写 edit_workflows（AI 操控剪映/PR/Hypit/PS 等的指令）与 recreate_prompts（用 AI 重新生成同款）。",
+     "description": "回写拆解结果并把任务标记为完成；带 temp_video_token 时立即删除临时视频。AI 生成素材写 recreate_prompts；实拍素材同时写 edit_workflows（AI 操控剪映/PR/Hypit/PS 等的指令）与 recreate_prompts（用 AI 重新生成同款）。"
+                    "实拍/虚实视频还必须写 content_type、post_production（staged 再加 shooting）；缺项会退回 ok=false 与 missing 列表，补齐后再调用。",
      "inputSchema": {"type": "object", "properties": {"id": _S, "temp_video_token": _S, **_ANALYSIS_PROPS}, "required": ["id"]}},
     {"name": "get_prompt_guide",
      "description": "获取某个 AI 生成模型（即梦/可灵/Wan2.2/Sora/Veo/Runway/Pika/Midjourney/Flux/SD）的提示词写法规则，并从向量记忆里检索相似且被创作者标记“好用”的提示词作参考。不传 model 时返回全部模型清单。",
@@ -164,6 +170,23 @@ def _brief(item: dict, base_url: str = "", public_url: str = "", full: bool = Fa
         b["edit_tools"] = list((item.get("edit_workflows") or {}).keys())
     for k in ("frame_start", "frame_middle", "frame_end", "original_path", "preview_path"):
         b[f"{k}_abs"] = _abs(item.get(k) or "")
+    sl = item.get("analysis_slots") if isinstance(item.get("analysis_slots"), dict) else {}
+    if sl.get("content_type"):
+        b["content_type"] = sl["content_type"]
+    if sl.get("breakdown_missing"):
+        b["breakdown_missing"] = sl["breakdown_missing"]
+    if full and item.get("media_type") == "video":
+        eff = (public_url or base_url or "").rstrip("/")
+        from urllib.parse import quote
+
+        def furl(rel):
+            r = str(rel or "").replace("\\", "/").lstrip("/")
+            r = r[len("library/"):] if r.startswith("library/") else r
+            return f"{eff}/files/" + "/".join(quote(x) for x in r.split("/")) if (eff and r) else ""
+        b["keyframes"] = [{"t": k.get("t"), "kind": k.get("kind"), "url": furl(k.get("path")), "abs": _abs(k.get("path") or "")}
+                          for k in (sl.get("keyframes") or []) if isinstance(k, dict)]
+        tr = sl.get("transcript") if isinstance(sl.get("transcript"), dict) else {}
+        b["transcript"] = {"engine": tr.get("engine", ""), "segments": tr.get("segments") or [], "note": tr.get("note", "")}
     return enrich_item_urls(b, base_url=base_url, public_url=public_url)
 
 
@@ -234,6 +257,9 @@ def call_tool(name: str, args: dict, request_headers: dict | None = None, reques
             if args.get("temp_video_token"):
                 cleanup_temp_video(str(args["temp_video_token"]))
             res = update_item_fields(iid, data, actor="agent")
+        if res.get("incomplete"):
+            return _text({"ok": False, "incomplete": True, "missing": res.get("missing"), "error": res.get("error"),
+                          "item": _brief(res["item"], base_url, public_url, full=True), **service_urls})
         if not res.get("ok"):
             return _text({**res, **service_urls})
         left = len(list_pending(500))
@@ -309,6 +335,10 @@ def call_tool(name: str, args: dict, request_headers: dict | None = None, reques
                   "frame_start_url", "frame_middle_url", "frame_end_url", "item_api_url", "analysis_status"):
             out.setdefault(k, it.get(k))
         out["abs_path"] = item.get("abs_path")
+        if item.get("breakdown_missing"):
+            out["incomplete"] = True
+            out["missing"] = item["breakdown_missing"]
+            out["next"] = "拆解不完整，任务未完成：补齐 missing 里的各项后调用 complete_inspiration（同一个 id）。"
         return _text({**out, **service_urls})
     if name == "search_inspiration":
         items = db.list_items({"q": args.get("q") or args.get("query") or "", "media_type": args.get("media_type", ""),
