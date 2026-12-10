@@ -293,3 +293,20 @@ pre.note{background:#fefce8;border-color:#fef08a}
   #settingsModal .set-body{padding:14px 14px 22px}
   #settingsModal .set-tab{padding:8px 10px;font-size:12.5px}
 }
+
+/* === v3.7.15 设置窗防溢出 + 客户展厅竖屏模式 === */
+#settingsModal .set-body{overflow-x:hidden}
+#settingsModal .set-body input,#settingsModal .set-body select,#settingsModal .set-body textarea{max-width:100%;min-width:0}
+#settingsModal .set-body pre{white-space:pre-wrap;word-break:break-all;max-width:100%}
+#btnPortrait.on{background:var(--primary);color:#fff;border-color:var(--primary)}
+body.portrait-mode #grid{grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:14px}
+body.portrait-mode #grid .card img{height:auto;aspect-ratio:9/16;object-fit:cover}
+body.portrait-mode #grid .card .body{padding:10px 12px}
+body.portrait-mode #grid .card h3{font-size:14px;margin:0 0 4px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+body.portrait-mode #grid .card .theme{font-size:12px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+body.portrait-mode #grid .card .body .tag:nth-of-type(n+3){display:none}
+body.portrait-mode #grid .card-footer-actions{font-size:12px}
+@media (max-width:640px){
+  body.portrait-mode #grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  body.portrait-mode #grid .card .theme{display:none}
+}

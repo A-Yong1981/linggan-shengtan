@@ -40,6 +40,17 @@ from .resolver import get_resolver_status, test_resolver_connection, update_reso
 
 app = FastAPI(title="灵感圣坛", version="3.4.0")
 
+
+@app.middleware("http")
+async def _no_cache_web(request, call_next):
+    """网页本身（html / js / css）每次都向服务器确认版本，改了界面刷新即生效（浏览器、Cloudflare 不再用旧缓存）。"""
+    resp = await call_next(request)
+    p = request.url.path
+    if p == "/" or p.endswith((".html", ".js", ".css")):
+        resp.headers["Cache-Control"] = "no-cache, must-revalidate"
+    return resp
+
+
 # 安全加固：收窄 CORS。默认仅放行本机与局域网私网段（同源访问无需 CORS）；
 # 如需允许特定外网跨域调用，可通过环境变量 LINGGAN_CORS_ORIGINS="https://a.com,https://b.com" 指定。
 _cors_raw = os.environ.get("LINGGAN_CORS_ORIGINS", "").strip()
