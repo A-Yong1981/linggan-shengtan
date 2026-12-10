@@ -647,6 +647,63 @@ def _log_resolver_error(message: str) -> None:
         pass
 
 
+# v3.7.11: douyin /search/ fallback to first hot video
+def _extract_first_douyin_aweme_id(obj):
+    if isinstance(obj, dict):
+        aid = str(obj.get("aweme_id") or "").strip()
+        if aid.isdigit() and len(aid) >= 18:
+            return aid
+        for v in obj.values():
+            found = _extract_first_douyin_aweme_id(v)
+            if found:
+                return found
+    elif isinstance(obj, list):
+        for item in obj[:15]:
+            found = _extract_first_douyin_aweme_id(item)
+            if found:
+                return found
+    return ""
+
+
+def _expand_douyin_search_url(raw_url: str, notes: list[str]) -> str:
+    import re as _re
+    from urllib.parse import unquote as _unquote
+    m = _re.search(r"https?://(?:www\.)?douyin\.com/search/([^/?#]+)", raw_url or "", _re.I)
+    if not m:
+        return raw_url
+    kw = _unquote(m.group(1)).strip()[:40]
+    if not kw:
+        return raw_url
+    key = _resolver_cfg().get("tikhub_api_key", "")
+    if not key:
+        notes.append("douyin_search_skip: no tikhub_api_key")
+        return raw_url
+    try:
+        from .tikhub_meter import allow_tikhub, record_usage
+        ok_budget, reason = allow_tikhub("search")
+        if not ok_budget:
+            notes.append(f"douyin_search_skip: {reason}")
+            return raw_url
+    except Exception:
+        record_usage = None
+    for ep in ("/api/v1/douyin/search/fetch_general_search_v1", "/api/v1/douyin/search/fetch_general_search_v2"):
+        try:
+            r, err = _tikhub_req("POST", ep, key=key, json_body={"keyword": kw, "cursor": 0, "sort_type": "1"}, timeout=20)
+            ok_http = r is not None and r.status_code == 200
+            if record_usage:
+                record_usage("tikhub", action="search", platform="douyin", ok=ok_http,
+                             detail=f"search_fallback kw={kw[:16]} " + (f"HTTP {r.status_code}" if r is not None else str(err)[:40]))
+            if ok_http:
+                aid = _extract_first_douyin_aweme_id(r.json())
+                if aid:
+                    notes.append(f"douyin_search_expanded: {kw[:16]} -> video/{aid}")
+                    return f"https://www.douyin.com/video/{aid}"
+        except Exception as e:
+            notes.append(f"douyin_search_err: {str(e)[:60]}")
+    notes.append(f"douyin_search_empty: {kw[:16]}")
+    return raw_url
+
+
 def resolve_url(raw_url: str) -> dict:
     """多平台免费优先轮转：Cobalt / 内置解析 / yt-dlp 先上，搞不定自动转 TikHub 兜底。"""
     _TRACE.notes = []

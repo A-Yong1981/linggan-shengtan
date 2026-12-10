@@ -439,9 +439,10 @@ def _fetch_one_platform(platform: str) -> dict[str, Any]:
 
     endpoints_map = {
         "douyin": [
+            ("GET", "/api/v1/douyin/billboard/fetch_hot_video_list", {"page": 1, "page_size": 20}, None),
+            ("POST", "/api/v1/douyin/search/fetch_general_search_v1", None, {"keyword": "探店 种草 爆款", "cursor": 0, "sort_type": "1"}),
             ("GET", "/api/v1/douyin/billboard/fetch_hot_rise_list", {"page": 1, "page_size": 20}, None),
             ("GET", "/api/v1/douyin/billboard/fetch_hot_total_list", {"page": 1, "page_size": 20}, None),
-            ("GET", "/api/v1/douyin/app/v3/fetch_hot_search_list", {}, None),
         ],
         "xiaohongshu": [
             ("POST", "/api/v1/xiaohongshu/pgy/get_content_square", None, {"biz_type": 1, "page_num": 1, "page_size": 20}),
