@@ -387,7 +387,7 @@ def _extract_list_items(raw: Any, platform: str, category: str) -> list[dict[str
 
         # v3.7.7-douyin-hot-fix
         if platform == "douyin" and ("douyin.com/hot/" in url or not __import__("re").search(r"douyin\.com/video/\d{18,}", url)):
-            url = f"https://www.douyin.com/search/{__import__('urllib.parse').quote(title[:30])}"
+            url = f"https://www.douyin.com/search/{__import__('urllib.parse', fromlist=['quote']).quote(title[:30])}"
         out.append({
             "rank": idx,
             "id": f"trend_{platform}_{item_id}",
