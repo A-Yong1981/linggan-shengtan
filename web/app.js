@@ -2171,21 +2171,6 @@ const _openSettingsModalOrig = openSettingsModal;
 openSettingsModal = function(){ _openSettingsModalOrig(); buildSettingsTabs(); };
 
 
-// ---------- 客户展厅：竖屏模式（v3.7.15）----------
-// 案例卡片按手机竖屏 9:16 比例显示（类似抖音 / 小红书信息流），客户和创作者都能用；选择记在 localStorage。
-function applyPortraitMode(on){
-  document.body.classList.toggle('portrait-mode', !!on);
-  const b = document.getElementById('btnPortrait');
-  if(b){ b.classList.toggle('on', !!on); b.textContent = on ? '📱 竖屏模式 ✓' : '📱 竖屏模式'; }
-}
-function togglePortraitMode(){
-  const on = !document.body.classList.contains('portrait-mode');
-  applyPortraitMode(on);
-  try{ localStorage.setItem('linggan_portrait_mode', on ? '1' : '0'); }catch(_){}
-}
-try{ applyPortraitMode(localStorage.getItem('linggan_portrait_mode') === '1'); }catch(_){}
-
-
 // ---------- MCP JSON 配置框（v3.7.16）----------
 let mcpJsonData = null, mcpJsonTab = 'std';
 async function renderMcpJson(){

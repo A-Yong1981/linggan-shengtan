@@ -1,86 +1,7 @@
-/* ???? v3.8.3?Win11 ????????? + ???????????? */
+/* 灵感圣坛 v3.8.4：客户端手机竖屏预览 + 微信客户认证（设置窗标签页样式统一在 style.css） */
 
 /* =========================================================
-   1. ??????Win11 ???????????????
-   ========================================================= */
-#settingsModal > div {
-  max-width: 1160px !important;
-  width: 93vw !important;
-  background: #e8eef5 !important;
-  border-radius: 14px !important;
-  padding: 0 !important;
-  overflow: hidden !important;
-  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.25) !important;
-}
-#settingsModal .bm-modal-header {
-  display: flex !important;
-  align-items: center !important;
-  justify-content: space-between !important;
-  padding: 14px 22px 8px !important;
-  background: #e8eef5 !important;
-}
-#settingsModal .bm-tabs-bar {
-  display: flex !important;
-  align-items: flex-end !important;
-  gap: 2px !important;
-  padding: 6px 18px 0 !important;
-  background: #e8eef5 !important;
-  overflow-x: auto !important;
-  flex-wrap: nowrap !important;
-  scrollbar-width: thin;
-}
-#settingsModal .bm-tab {
-  position: relative !important;
-  flex-shrink: 0 !important;
-  display: inline-flex !important;
-  align-items: center !important;
-  gap: 6px !important;
-  padding: 10px 18px !important;
-  border: none !important;
-  border-radius: 10px 10px 0 0 !important;
-  background: transparent !important;
-  color: #475569 !important;
-  font-size: 13px !important;
-  font-weight: 500 !important;
-  cursor: pointer !important;
-  white-space: nowrap !important;
-  transition: background 0.15s, color 0.15s !important;
-}
-#settingsModal .bm-tab:not(.active):hover {
-  background: rgba(255, 255, 255, 0.55) !important;
-  color: #0f172a !important;
-}
-#settingsModal .bm-tab.active {
-  background: #ffffff !important;
-  color: #0f172a !important;
-  font-weight: 700 !important;
-  box-shadow: 0 -2px 10px rgba(15, 23, 42, 0.06) !important;
-  z-index: 2 !important;
-}
-#settingsModal .bm-page-panel {
-  background: #ffffff !important;
-  padding: 24px 28px !important;
-  min-height: 460px !important;
-  max-height: 75vh !important;
-  overflow-y: auto !important;
-  border-radius: 12px 12px 0 0 !important;
-}
-#settingsModal .bm-section {
-  display: none !important;
-}
-#settingsModal .bm-section.active {
-  display: block !important;
-}
-#settingsModal .bm-section h3:first-child {
-  margin: 0 0 16px 0 !important;
-  padding-bottom: 12px !important;
-  border-bottom: 1px solid #f1f5f9 !important;
-  font-size: 17px !important;
-  color: #0f172a !important;
-}
-
-/* =========================================================
-   2. ??????????? ???????? 430px ????
+   2. 客户展厅：📱 竖屏预览按钮与 430px 手机宽度预览
    ========================================================= */
 .mobile-toggle-btn {
   display: inline-flex;
@@ -111,7 +32,7 @@ body.mobile-portrait-preview {
 }
 
 /* =========================================================
-   3. ??????????????
+   3. 客户侧：微信认证状态栏 / 申请弹窗 / 创作者审核列表
    ========================================================= */
 #clientAuthBar {
   display: flex;
@@ -146,7 +67,7 @@ body.mobile-portrait-preview {
 .client-admin-perms label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
 
 /* =========================================================
-   4. ???????????????? <=768px ????????????????
+   4. 手机端（宽度 <=768px）与竖屏预览：两列卡片、筛选条横向滑动
    ========================================================= */
 @media (max-width: 768px) {
   body { overflow-x: hidden; background: #f8fafc; }
