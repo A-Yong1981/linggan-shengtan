@@ -173,7 +173,6 @@ def main():
         # 8. 系统配置备份与还原（清空 DB 后从配置包恢复并自动重建数据目录索引）
         bak = otp_only.get(f"{base}/api/config/backup", timeout=5).json()
         assert bak["format"] == "linggan-config-backup-v1"
-        os.environ["LINGGAN_AUTH_MODE"] = "none"
         conn = db.connect()
         try:
             conn.execute("DELETE FROM items")
@@ -182,7 +181,7 @@ def main():
             conn.close()
         assert db.count_items() == 0
         r_res = otp_only.post(f"{base}/api/config/restore", json=bak, timeout=5).json()
-        assert r_res["ok"] and r_res["rebuilt"] >= 1
+        assert r_res["ok"] and r_res["rebuilt"] >= 1, r_res
         assert len(db.list_items({"q": "香蕉发黑"})) >= 1
         print("5. 系统配置备份导出与还原重建索引验证通过")
 

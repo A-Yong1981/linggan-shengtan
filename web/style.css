@@ -89,7 +89,7 @@ body.client-mode .creator-only{display:none!important}
 
 /* 详情弹窗（核心修复：不再用 #detail button 覆盖 .btn-accent/.btn-ghost） */
 #detail{position:fixed;inset:0;z-index:950;background:rgba(15,23,42,.58);backdrop-filter:blur(4px);display:none;align-items:center;justify-content:center;padding:16px}
-#detail .box{background:#fff;max-width:880px;width:94%;max-height:90vh;overflow:auto;border-radius:16px;padding:22px 24px;box-shadow:0 24px 50px rgba(15,23,42,.25)}
+#detail .box{background:#fff;max-width:880px;width:94%;max-height:90vh;overflow-y:auto;border-radius:16px;padding:0 24px 22px;box-shadow:0 24px 50px rgba(15,23,42,.25)}
 #detail button:not(.btn-accent):not(.btn-ghost):not(.set-btn){padding:8px 14px;margin:4px 4px 0 0;border-radius:8px;border:1px solid #cbd5e1;cursor:pointer;background:#fff;color:var(--ink)}
 #detail button.primary{background:var(--primary);color:#fff;border-color:var(--primary)}
 #detailBox .detail-head{display:flex;justify-content:space-between;align-items:center;gap:12px}
@@ -138,8 +138,10 @@ pre.note{background:#fefce8;border-color:#fef08a}
 /* 悬浮意向车 & 弹窗体系 */
 #cartFab{position:fixed;right:28px;bottom:28px;z-index:900;background:linear-gradient(135deg,#2563eb,#1d4ed8);color:#fff;border:none;border-radius:999px;padding:13px 24px;font-size:15px;font-weight:700;cursor:pointer;box-shadow:0 10px 25px rgba(37,99,235,.4);display:flex;align-items:center;gap:8px}
 #cartFab .badge{background:var(--accent);color:#fff;border-radius:999px;padding:2px 9px;font-size:13px}
-.prop-modal,.qr-modal{display:none;position:fixed;inset:0;background:rgba(15,23,42,.58);backdrop-filter:blur(4px);z-index:1000;overflow:auto;padding:24px}
-.prop-box{max-width:780px;margin:20px auto;background:#fff;border-radius:20px;padding:24px 26px;box-shadow:0 24px 50px rgba(15,23,42,.25)}
+.prop-modal,.qr-modal{display:none;position:fixed;inset:0;background:rgba(15,23,42,.58);backdrop-filter:blur(4px);z-index:1000;overflow:hidden;padding:20px}
+.qr-modal{overflow:auto;padding:24px}
+.prop-box{max-width:780px;margin:0 auto;background:#fff;border-radius:20px;box-shadow:0 24px 50px rgba(15,23,42,.25)}
+.prop-box:not(.log-box){max-height:calc(100vh - 40px);overflow-y:auto;padding:0 26px 24px}
 .qr-box{max-width:340px;margin:100px auto;background:#fff;border-radius:20px;padding:24px;text-align:center;box-shadow:0 24px 50px rgba(15,23,42,.25)}
 .modal-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
 .modal-head h2{margin:0;font-size:18px}
@@ -177,7 +179,7 @@ pre.note{background:#fefce8;border-color:#fef08a}
 .queue-row .q-main{flex:1;min-width:0;font-size:13px}
 .queue-row .q-main a{font-size:12px;word-break:break-all}
 .queue-row .q-ops{display:flex;flex-direction:column;gap:4px}
-.log-box{max-width:1080px;display:flex;flex-direction:column;max-height:86vh;overflow:hidden}
+.log-box{max-width:1080px;display:flex;flex-direction:column;max-height:calc(100vh - 40px);overflow:hidden;padding:20px 26px}
 .log-tabs{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:4px 0 8px}
 .log-tabs>button{border:1px solid var(--border);background:#fff;border-radius:999px;padding:5px 14px;cursor:pointer;font-size:13px}
 .log-tabs>button.on{background:var(--primary);color:#fff;border-color:var(--primary)}
@@ -208,14 +210,14 @@ pre.note{background:#fefce8;border-color:#fef08a}
   .prop-item{flex-direction:column}.prop-item img{width:100%;height:160px}
 }
 
-/* === v3.7.4：详情窗与设置窗标题栏（含关闭按钮）吸顶固定 === */
+/* === v3.7.5：详情窗与设置窗标题栏（含关闭按钮）稳定 top:0 吸顶固定 === */
 #detailBox .detail-head{
-  position:sticky;top:-22px;z-index:30;background:#fff;
-  margin:-22px -24px 12px;padding:16px 24px 12px;
-  border-bottom:1px solid var(--border);
+  position:sticky;top:0;z-index:30;background:#fff;
+  margin:0 -24px 12px;padding:16px 24px 12px;
+  border-bottom:1px solid var(--border);border-radius:16px 16px 0 0;
 }
 .prop-box:not(.log-box) .modal-head{
-  position:sticky;top:-24px;z-index:30;background:#fff;
-  margin:-24px -26px 12px;padding:18px 26px 12px;
+  position:sticky;top:0;z-index:30;background:#fff;
+  margin:0 -26px 12px;padding:18px 26px 12px;
   border-bottom:1px solid var(--border);border-radius:20px 20px 0 0;
 }

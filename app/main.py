@@ -244,7 +244,7 @@ async def _otp_guard(request: Request, call_next):
                 {"ok": False, "error": "MCP 需要认证：请在请求头携带 Authorization: Bearer <MCP_TOKEN>"},
                 status_code=401,
             )
-    if _is_creator_only_request(request) and not _creator_authed(request):
+    if _is_creator_only_request(request) and not _is_creator_view(request):
         need_otp = _otp_active()
         return JSONResponse({"ok": False, "creator_locked": True, "otp_required": need_otp,
                              "error": "请先完成 OTP 验证" if need_otp else "请先验证创作者工作台密码"}, status_code=401)
@@ -1047,6 +1047,54 @@ async def proposal_status(pid: str, request: Request):
     note = body.get("creator_note") if "creator_note" in body else None
     rec = proposals.set_status(pid, str(body.get("status") or ""), creator_note=note)
     return {"ok": True, "proposal": rec, "pending_orders": proposals.pending_count()} if rec else JSONResponse({"ok": False, "error": "没找到这张意向单"}, status_code=404)
+
+
+@app.delete("/api/proposals/{pid}")
+def delete_proposal(pid: str):
+    if not proposals.delete(pid):
+        return JSONResponse({"ok": False, "error": "没找到这张意向单"}, status_code=404)
+    return {"ok": True, "deleted": pid, "pending_orders": proposals.pending_count()}
+
+
+@app.get("/api/trends")
+async def get_trends(platform: str = ""):
+    from .trends import get_cached_trends
+    return await run_in_threadpool(get_cached_trends, platform)
+
+
+@app.get("/api/trends/config")
+def trends_config_get():
+    from .trends import TREND_PLATFORMS, trends_cfg
+    return {"ok": True, "config": trends_cfg(), "platforms": TREND_PLATFORMS}
+
+
+@app.post("/api/trends/refresh")
+async def refresh_trends(request: Request):
+    from .trends import fetch_daily_trends
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    platform = str((body or {}).get("platform") or "all").strip()
+    return await run_in_threadpool(fetch_daily_trends, platform, True)
+
+
+@app.post("/api/trends/search")
+async def search_trends(request: Request):
+    from .trends import creator_search_trends
+    body = await request.json() or {}
+    return await run_in_threadpool(
+        creator_search_trends,
+        str(body.get("keyword") or ""),
+        str(body.get("platform") or "douyin"),
+    )
+
+
+@app.post("/api/trends/config")
+async def trends_config_save(request: Request):
+    from .trends import update_trends_cfg
+    body = await request.json() or {}
+    return {"ok": True, "config": update_trends_cfg(body)}
 
 
 @app.post("/api/admin/rebuild")

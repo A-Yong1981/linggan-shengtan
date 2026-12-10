@@ -285,6 +285,60 @@ def _try_cobalt(url: str) -> dict | None:
     return None
 
 
+_TIKHUB_BASES = ("https://api.tikhub.io", "https://api.tikhub.dev")
+
+
+def _tikhub_req(
+    method: str,
+    path: str,
+    *,
+    key: str = "",
+    params: dict | None = None,
+    json_body: dict | None = None,
+    timeout: int = 25,
+) -> tuple[requests.Response | None, str]:
+    """调用 TikHub API：支持 api.tikhub.io / api.tikhub.dev 主备切换，并按代理配置自动路由。"""
+    cfg = _resolver_cfg()
+    api_key = (key or cfg.get("tikhub_api_key") or "").strip()
+    if not api_key:
+        return None, "TikHub 未配置 API Key"
+    headers = {"Authorization": f"Bearer {api_key}", "User-Agent": DEFAULT_UA}
+    proxy = (cfg.get("download_proxy") or "").strip()
+    scope = (cfg.get("download_proxy_scope") or "foreign_only").strip().lower()
+    proxy_routes: list[tuple[str, dict | None]] = []
+    if proxy and scope != "none":
+        proxy_routes.append(("proxy", {"http": proxy, "https": proxy}))
+    proxy_routes.append(("direct", {"http": None, "https": None}))
+
+    last_err = ""
+    for base in _TIKHUB_BASES:
+        url = f"{base}{path}"
+        for route_name, pdict in proxy_routes:
+            try:
+                r = requests.request(
+                    method.upper(),
+                    url,
+                    params=params,
+                    json=json_body,
+                    headers=headers,
+                    proxies=pdict,
+                    timeout=timeout,
+                )
+                if r.status_code == 200:
+                    return r, ""
+                # TikHub 偶发上游风控 400 明确提示 "Please retry"，允许切主备域名重试一次
+                if r.status_code == 400 and "please retry" in (r.text or "").lower():
+                    last_err = f"{base}({route_name}) HTTP 400 retryable"
+                    continue
+                if r.status_code in (400, 401, 403, 404, 422):
+                    return r, f"HTTP {r.status_code}"
+                last_err = f"{base}({route_name}) HTTP {r.status_code}"
+            except Exception as e:
+                last_err = f"{base}({route_name}) {type(e).__name__}: {str(e)[:120]}"
+                continue
+    return None, last_err or "TikHub 请求失败"
+
+
 def _try_tikhub(url: str) -> dict | None:
     key = _resolver_cfg()["tikhub_api_key"]
     if not key:
@@ -295,40 +349,146 @@ def _try_tikhub(url: str) -> dict | None:
         _note(reason)
         return None
     host = (urlparse(url).netloc or "").lower()
+    foreign = is_foreign_url(url)
     try:
-        r = requests.get(
-            "https://api.tikhub.io/api/v1/hybrid/video_data",
-            params={"url": url, "minimal": "true"},
-            headers={"Authorization": f"Bearer {key}", "User-Agent": DEFAULT_UA},
-            timeout=30,
-        )
-        if r.status_code != 200:
-            record_usage("tikhub", action="parse", platform=host, ok=False, detail=f"HTTP {r.status_code}")
-            _note(f"TikHub 返回 HTTP {r.status_code}")
-            return None
-        data = (r.json() or {}).get("data") or {}
-        video_data = data.get("video_data") or {}
-        media_url = (
-            video_data.get("nwm_video_url_HQ")
-            or video_data.get("nwm_video_url")
-            or data.get("nwm_video_url")
-            or ""
-        )
-        cover_url = (data.get("cover_data") or {}).get("cover") or data.get("cover") or ""
-        desc = str(data.get("desc") or data.get("title") or "").strip()
-        if media_url or cover_url:
-            record_usage("tikhub", action="parse", platform=data.get("platform") or host, ok=True)
-            return {
-                "media_url": media_url,
-                "cover_url": cover_url,
-                "title": desc[:60],
-                "caption": desc[:500],
-                "author": (data.get("author") or {}).get("nickname", ""),
-                "platform": data.get("platform") or host,
-                "headers": {"User-Agent": DEFAULT_UA, "Referer": url},
-                "resolver": "tikhub",
-            }
-        record_usage("tikhub", action="parse", platform=host, ok=False, detail="empty_media")
+        r, err = _tikhub_req("GET", "/api/v1/hybrid/video_data", key=key,
+                             params={"url": url, "minimal": "true"}, timeout=30)
+        if r is not None and r.status_code == 200:
+            data = (r.json() or {}).get("data") or {}
+            video_data = data.get("video_data") or {}
+            media_url = ""
+            if isinstance(video_data, dict):
+                media_url = (
+                    video_data.get("nwm_video_url_HQ")
+                    or video_data.get("nwm_video_url")
+                    or video_data.get("wm_video_url_HQ")
+                    or video_data.get("wm_video_url")
+                    or ""
+                )
+            if not media_url:
+                img_data = data.get("image_data") or {}
+                if isinstance(img_data, dict):
+                    imgs = img_data.get("no_watermark_image_list") or img_data.get("watermark_image_list") or []
+                    if imgs and isinstance(imgs[0], str):
+                        media_url = imgs[0]
+                media_url = media_url or data.get("nwm_video_url") or ""
+            cover_data = data.get("cover_data") if isinstance(data.get("cover_data"), dict) else {}
+            cover_url = (
+                cover_data.get("origin_cover")
+                or cover_data.get("cover")
+                or data.get("cover")
+                or ""
+            )
+            if isinstance(cover_url, dict):
+                cover_url = ((cover_url.get("url_list") or [""])[0])
+            desc = str(data.get("desc") or data.get("title") or "").strip()
+            author_obj = data.get("author")
+            author = author_obj.get("nickname", "") if isinstance(author_obj, dict) else str(author_obj or "")
+            if media_url or cover_url:
+                record_usage("tikhub", action="parse", platform=data.get("platform") or host, ok=True)
+                return {
+                    "media_url": media_url,
+                    "cover_url": str(cover_url),
+                    "title": desc[:60],
+                    "caption": desc[:500],
+                    "author": author,
+                    "platform": data.get("platform") or host,
+                    "headers": {"User-Agent": DEFAULT_UA, "Referer": url},
+                    "resolver": "tikhub",
+                    "needs_foreign_proxy": foreign,
+                }
+
+        # 平台专用端点兜底（当 hybrid/video_data 返回 400 或空媒体时）
+        if "douyin" in host:
+            dr, derr = _tikhub_req("GET", "/api/v1/douyin/web/fetch_one_video_by_share_url", key=key,
+                                   params={"share_url": url}, timeout=25)
+            if dr is not None and dr.status_code == 200:
+                aweme = ((dr.json() or {}).get("data") or {}).get("aweme_detail") or {}
+                vid_obj = aweme.get("video") or {}
+                play_list = ((vid_obj.get("play_addr") or {}).get("url_list") or [])
+                murl = play_list[0].replace("playwm", "play") if play_list else ""
+                if not murl and isinstance(aweme.get("images"), list) and aweme["images"]:
+                    murl = ((aweme["images"][0] or {}).get("url_list") or [""])[0]
+                cov = ((vid_obj.get("cover") or {}).get("url_list") or [""])[0] or \
+                      ((vid_obj.get("origin_cover") or {}).get("url_list") or [""])[0]
+                desc = str(aweme.get("desc") or "").strip()
+                if murl or cov:
+                    record_usage("tikhub", action="parse", platform="douyin", ok=True)
+                    return {
+                        "media_url": murl, "cover_url": cov, "title": desc[:60], "caption": desc[:500],
+                        "author": (aweme.get("author") or {}).get("nickname", ""), "platform": "douyin",
+                        "headers": {"User-Agent": DEFAULT_UA, "Referer": "https://www.douyin.com/"},
+                        "resolver": "tikhub", "needs_foreign_proxy": False,
+                    }
+        elif "xiaohongshu" in host or "xhslink" in host:
+            m_id = re.search(r"/(?:item|explore|discovery/item)/([0-9a-fA-F]{24})", url)
+            if m_id:
+                nid = m_id.group(1)
+                xr, _ = _tikhub_req("GET", "/api/v1/xiaohongshu/app_v2/get_video_note_detail", key=key,
+                                    params={"note_id": nid}, timeout=25)
+                if xr is not None and xr.status_code == 200:
+                    xd = (xr.json() or {}).get("data") or {}
+                    items = xd.get("data") if isinstance(xd.get("data"), list) else ([xd] if isinstance(xd, dict) else [])
+                    note = (items[0].get("note_list") or [items[0]])[0] if items and isinstance(items[0], dict) else {}
+                    if isinstance(note, dict):
+                        vstreams = (((note.get("video") or {}).get("media") or {}).get("stream") or {})
+                        h264 = vstreams.get("h264") or []
+                        murl = (h264[0].get("master_url") or "") if h264 and isinstance(h264[0], dict) else ""
+                        if not murl:
+                            imgs = note.get("images_list") or note.get("image_list") or []
+                            if imgs and isinstance(imgs[0], dict):
+                                murl = imgs[0].get("url_size_large") or imgs[0].get("url") or ""
+                        cov = ((note.get("images_list") or [{}])[0].get("url") if isinstance(note.get("images_list"), list) and note.get("images_list") else "") or ""
+                        desc = str(note.get("desc") or note.get("title") or "").strip()
+                        if murl or cov:
+                            record_usage("tikhub", action="parse", platform="xiaohongshu", ok=True)
+                            return {
+                                "media_url": murl, "cover_url": cov, "title": str(note.get("title") or desc)[:60],
+                                "caption": desc[:500], "author": (note.get("user") or {}).get("nickname", ""),
+                                "platform": "xiaohongshu",
+                                "headers": {"User-Agent": DEFAULT_UA, "Referer": "https://www.xiaohongshu.com/"},
+                                "resolver": "tikhub", "needs_foreign_proxy": False,
+                            }
+        elif "bilibili" in host or "b23.tv" in host:
+            m_bv = re.search(r"(BV[0-9A-Za-z]{8,14})", url)
+            if m_bv:
+                bvid = m_bv.group(1)
+                vr, _ = _tikhub_req("GET", "/api/v1/bilibili/web/fetch_one_video", key=key,
+                                    params={"bv_id": bvid}, timeout=20)
+                if vr is not None and vr.status_code == 200:
+                    vd = ((vr.json() or {}).get("data") or {}).get("data") or {}
+                    cid = vd.get("cid") or ((vd.get("pages") or [{}])[0].get("cid") if vd.get("pages") else "")
+                    murl = ""
+                    if cid:
+                        pr, _ = _tikhub_req("GET", "/api/v1/bilibili/web/fetch_video_playurl", key=key,
+                                            params={"bv_id": bvid, "cid": cid}, timeout=20)
+                        if pr is not None and pr.status_code == 200:
+                            pd = ((pr.json() or {}).get("data") or {}).get("data") or {}
+                            durl = pd.get("durl") or []
+                            if durl and isinstance(durl[0], dict):
+                                murl = durl[0].get("url") or ""
+                            if not murl:
+                                v_dash = ((pd.get("dash") or {}).get("video") or [])
+                                if v_dash and isinstance(v_dash[0], dict):
+                                    murl = v_dash[0].get("baseUrl") or v_dash[0].get("base_url") or ""
+                    cov = vd.get("pic") or ""
+                    if cov.startswith("http://"):
+                        cov = "https://" + cov[7:]
+                    if murl or cov:
+                        record_usage("tikhub", action="parse", platform="bilibili", ok=True)
+                        return {
+                            "media_url": murl, "cover_url": cov,
+                            "title": str(vd.get("title") or "")[:60],
+                            "caption": str(vd.get("desc") or vd.get("title") or "")[:500],
+                            "author": (vd.get("owner") or {}).get("name", ""),
+                            "platform": "bilibili",
+                            "headers": {"User-Agent": DEFAULT_UA, "Referer": f"https://www.bilibili.com/video/{bvid}"},
+                            "resolver": "tikhub", "needs_foreign_proxy": False,
+                        }
+
+        detail = err or (f"HTTP {r.status_code}" if r is not None else "empty_media")
+        record_usage("tikhub", action="parse", platform=host, ok=False, detail=detail)
+        _note(f"TikHub 未拿到媒体地址（{detail}）")
     except Exception as e:
         record_usage("tikhub", action="parse", platform=host, ok=False, detail=str(e)[:80])
         _note(f"TikHub 异常：{e}")
@@ -375,7 +535,8 @@ def _try_ytdlp(url: str) -> dict | None:
         _note("未找到 yt-dlp")
         return None
     host = (urlparse(url).netloc or "").lower()
-    cmd = [*base_cmd, "--no-warnings", "--dump-single-json", "-f", "best[height<=720]/best", url]
+    cmd = [*base_cmd, "--no-warnings", "--dump-single-json",
+           "-f", "b[height<=720][protocol^=http]/bv*[height<=720]+ba/b[height<=720]/b/best", url]
     cookies = _resolver_cfg()["ytdlp_cookies_file"]
     if cookies and os.path.exists(cookies):
         cmd[len(base_cmd):len(base_cmd)] = ["--cookies", cookies]

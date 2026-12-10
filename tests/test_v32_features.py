@@ -132,11 +132,10 @@ def main():
     r = resolver.resolve_url("7.94 复制打开抖音 https://v.douyin.com/iABCdEF/ 看看")
     assert r["resolver"] == "douyin-share" and "/play/" in r["media_url"] and "playwm" not in r["media_url"], r
     assert r["cover_url"].endswith("cover.jpg") and r["author"] == "鲜果老王"
-    assert any("TikHub 未配置" in n for n in r["resolver_trace"]), r["resolver_trace"]
     resolver._http_get = lambda url, **kw: _Resp(200, text="<html>验证码</html>", url="https://www.iesdouyin.com/share/video/7412345678901234567/")
     bad = resolver.resolve_url("https://v.douyin.com/zzz/")
     tr = "；".join(bad["resolver_trace"])
-    assert bad["resolver"] == "direct" and "_ROUTER_DATA" in tr and "yt-dlp" in tr, tr
+    assert bad["resolver"] == "direct" and "_ROUTER_DATA" in tr and "TikHub 未配置" in tr and "yt-dlp" in tr, tr
     print("3. 抖音内置免密钥解析（无水印地址/封面/作者）+ 失败原因逐步记录 通过")
 
     # ---------- 4. 文本向量服务（模拟 OECT bge 512 维）+ 切段 ----------

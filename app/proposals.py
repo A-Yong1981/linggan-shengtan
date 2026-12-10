@@ -215,3 +215,13 @@ def set_status(pid: str, status: str, creator_note: str | None = None) -> dict |
     rec["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
     (_dir() / f"{pid}.json").write_text(json.dumps(rec, ensure_ascii=False, indent=2), encoding="utf-8")
     return rec
+
+
+def delete(pid: str) -> bool:
+    if not _PID_RE.match(pid or ""):
+        return False
+    p = _dir() / f"{pid}.json"
+    if not p.is_file():
+        return False
+    p.unlink()
+    return True

@@ -161,6 +161,10 @@
       <div id="resolverBox" style="font-size:13px;line-height:1.7"></div>
     </div>
     <div class="settings-section">
+      <h3>🔥 每日热门风向自动采集（开关 / 周期 / 采集平台） <span id="trendsCfgBadge" style="font-weight:500;font-size:12px;color:#64748b">加载中…</span></h3>
+      <div id="trendsCfgBox" style="font-size:13px;line-height:1.7"></div>
+    </div>
+    <div class="settings-section">
       <h3>🌐 外网域名 &amp; 远程智能体对接（MCP / API） <span id="relayBadge" style="font-weight:500;font-size:12px;color:#64748b">加载中…</span></h3>
       <div id="relayBox" style="font-size:13px;line-height:1.7"></div>
     </div>
@@ -335,17 +339,19 @@
       <h2>🔥 每日热门风向 <small id="trendsUpdated" class="muted" style="font-weight:500;font-size:12px"></small></h2>
       <button type="button" class="btn-ghost" onclick="closeTrendsModal()">关闭 ✕</button>
     </div>
-    <p class="muted" style="margin:0 0 8px">客户可浏览每日精选热门风向并直接「+ 加入意向单」；提交意向单后，勾选的热门参考会自动进入制作队列。</p>
+    <p class="muted" style="margin:0 0 8px">客户可按平台切换浏览已采集的热门参考并「+ 加入意向单」（仅读本地缓存，0 API 消耗）；创作者可刷新单平台或一键采集全部已选平台。</p>
+    <div id="trendsTabs" class="log-tabs" style="margin:0 0 8px"></div>
     <div class="creator-only" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;margin-bottom:10px">
       <div class="set-row" style="margin:0 0 6px">
         <span style="font-weight:700;font-size:12.5px">🛠️ 创作者专属拉取：</span>
-        <select id="trPlatform" class="set-input" style="width:auto;min-width:130px">
+        <select id="trPlatform" class="set-input" style="width:auto;min-width:130px" onchange="switchTrendPlatform(this.value)">
           <option value="douyin">抖音热门</option>
           <option value="xiaohongshu">小红书热门</option>
           <option value="bilibili">B站热门</option>
           <option value="tiktok">TikTok 热门</option>
         </select>
-        <button type="button" class="set-btn primary" onclick="refreshDailyTrends()">🔄 立即刷新每日榜单（约 $0.001）</button>
+        <button type="button" class="set-btn primary" onclick="refreshDailyTrends()">🔄 刷新当前平台（约 $0.001）</button>
+        <button type="button" class="set-btn" onclick="refreshDailyTrends('all')">🌐 一键采集已选平台</button>
       </div>
       <div class="set-row" style="margin:0">
         <input id="trKeyword" class="set-input" style="flex:1;min-width:220px" placeholder="创作者自定义关键词实时拉取（如：水果店团购、火锅探店，约 $0.01/次）" onkeydown="if(event.key==='Enter')searchCreatorTrends()">

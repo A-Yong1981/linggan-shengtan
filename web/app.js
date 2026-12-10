@@ -38,6 +38,8 @@ function openSettingsModal(){
   loadAutostart();
   loadCreatorPwdBox();
   loadBackupBox();
+  loadMonitorSummary();
+  loadTrendsConfig();
   const m = document.getElementById('settingsModal');
   if(m) m.style.display = 'block';
 }
@@ -1409,23 +1411,6 @@ function openProposalModal(){
 }
 function closeProposalModal(){ document.getElementById('propModal').style.display = 'none'; }
 let currentProposal = null;
-async function submitProposal(){
-  const payload = {
-    shop_name: document.getElementById('pShop').value.trim(),
-    industry: document.getElementById('pIndustry').value,
-    platform: document.getElementById('pPlatform').value,
-    contact: (document.getElementById('pContact')?.value || '').trim(),
-    selling_points: document.getElementById('pSelling').value.trim(),
-    items: Array.from(selectedCart.entries()).map(([id, v])=>({item_id:id, requirement:v.requirement, files:v.files}))
-  };
-  const btn = document.getElementById('propSubmit'); if(btn){ btn.disabled = true; btn.textContent = '生成中…'; }
-  try{
-    const r = await fetch('/api/proposals', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)});
-    const d = await r.json();
-    if(!d.ok){ alert('提交失败：' + (d.error || r.status)); return; }
-    renderProposal(d.proposal);
-  }finally{ if(btn){ btn.disabled = false; btn.textContent = '✨ 提交意向单，生成确认单'; } }
-}
 function renderProposal(p){
   currentProposal = p;
   const res = p.result || {};
@@ -1719,6 +1704,8 @@ function renderMonitorReport(d){
   const en = document.getElementById('monEnabled'); if(en) en.checked = cfg.enabled !== false;
   const iv = document.getElementById('monInterval'); if(iv) iv.value = cfg.interval_minutes || 15;
   const dw = document.getElementById('monDiskWarn'); if(dw) dw.value = cfg.disk_warn_mb || 1024;
+  const bEl = document.getElementById('monTikhubBudget');
+  if(bEl) bEl.value = (cfg.tikhub_budget_rmb !== undefined && cfg.tikhub_budget_rmb !== null) ? cfg.tikhub_budget_rmb : 20;
   if(ov){
     const txt = d.overall==='ok' ? '✅ 全链路运行正常' : (d.overall==='warn' ? `⚠️ 发现 ${d.warn_count} 项预警` : `❌ 发现 ${d.error_count} 项异常、${d.warn_count} 项预警`);
     ov.style.color = d.overall==='ok' ? '#16a34a' : (d.overall==='warn' ? '#d97706' : '#dc2626');
@@ -1753,31 +1740,143 @@ async function runMonitorNow(deep){
 }
 async function saveMonitorConfig(){
   const m = document.getElementById('monCfgMsg');
-  const body = {enabled: document.getElementById('monEnabled').checked, interval_minutes: Number(document.getElementById('monInterval').value||15), disk_warn_mb: Number(document.getElementById('monDiskWarn').value||1024)};
+  const body = {
+    enabled: document.getElementById('monEnabled')?.checked !== false,
+    interval_minutes: Number(document.getElementById('monInterval')?.value || 15),
+    disk_warn_mb: Number(document.getElementById('monDiskWarn')?.value || 1024),
+    tikhub_budget_rmb: Number(document.getElementById('monTikhubBudget')?.value ?? 20),
+  };
   const d = await (await fetch('/api/monitor/config', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)})).json();
-  if(m){ m.style.color = d.ok ? '#16a34a' : '#dc2626'; m.textContent = d.ok ? '已保存' : '保存失败'; }
-}
-const _origOpenSettingsForMon = typeof openSettingsModal === 'function' ? openSettingsModal : null;
-if(_origOpenSettingsForMon){
-  window.openSettingsModal = function(){ _origOpenSettingsForMon(); loadMonitorSummary(); };
+  if(m){ m.style.color = d.ok ? '#16a34a' : '#dc2626'; m.textContent = d.ok ? '已保存（含 TikHub 预算上限）' : '保存失败'; }
 }
 
 
-// ========== v3.7：每日热门风向（双模式）+ 创作者订单管理 + 可调 TikHub 熔断 ==========
+// ========== v3.7：每日热门风向（分平台缓存 + 自动采集周期设置） ==========
 let cachedTrendItems = [];
+let currentTrendPlatform = '';
+let cachedTrendSummary = {};
+
+function renderTrendsConfigBox(d){
+  const cfg = d.config || {};
+  const plats = d.platforms || [
+    {id:'douyin', label:'抖音热门'}, {id:'xiaohongshu', label:'小红书热门'},
+    {id:'bilibili', label:'B站热门'}, {id:'tiktok', label:'TikTok 热门'}
+  ];
+  const selPlats = new Set(cfg.platforms || ['douyin', 'xiaohongshu']);
+  const badge = document.getElementById('trendsCfgBadge');
+  if(badge){
+    badge.style.color = cfg.auto_daily ? '#16a34a' : '#64748b';
+    badge.textContent = cfg.auto_daily ? `已开启 · 每 ${cfg.interval_hours || 24} 小时采集 ${selPlats.size} 个平台` : '已关闭自动采集';
+  }
+  const box = document.getElementById('trendsCfgBox');
+  if(!box) return;
+  const iv = Number(cfg.interval_hours || 24);
+  box.innerHTML = `
+    <div class="set-row">
+      <label><input type="checkbox" id="trCfgAutoDaily" ${cfg.auto_daily ? 'checked' : ''}> <b>启用定时自动采集热门榜单</b>（到点自动刷新，客户展厅 0 消耗）</label>
+    </div>
+    <div class="set-row">
+      <label>采集周期：<select id="trCfgIntervalPreset" class="set-input" style="width:auto" onchange="const el=document.getElementById('trCfgInterval');if(this.value!=='custom'&&el)el.value=this.value">
+        <option value="6" ${iv===6?'selected':''}>每 6 小时</option>
+        <option value="12" ${iv===12?'selected':''}>每 12 小时</option>
+        <option value="24" ${iv===24?'selected':''}>每日一次（24 小时）</option>
+        <option value="48" ${iv===48?'selected':''}>每 2 天（48 小时）</option>
+        <option value="72" ${iv===72?'selected':''}>每 3 天（72 小时）</option>
+        <option value="custom" ${![6,12,24,48,72].includes(iv)?'selected':''}>自定义小时数</option>
+      </select></label>
+      <label>周期（小时）<input id="trCfgInterval" type="number" min="1" max="720" value="${iv}" class="set-input" style="width:76px"></label>
+      <label>每日首选时段（点）<input id="trCfgHour" type="number" min="0" max="23" value="${Number(cfg.refresh_hour ?? 8)}" class="set-input" style="width:68px"></label>
+      <label>默认打开展示：<select id="trCfgDefaultPlat" class="set-input" style="width:auto">
+        ${plats.map(p=>`<option value="${escHtml(p.id)}" ${cfg.default_platform===p.id?'selected':''}>${escHtml(p.label)}</option>`).join('')}
+      </select></label>
+    </div>
+    <div class="set-row">
+      <span style="font-weight:600">采集哪些平台：</span>
+      ${plats.map(p=>`<label style="display:inline-flex;align-items:center;gap:4px;padding:3px 10px;border:1px solid #cbd5e1;border-radius:999px;background:#fff;cursor:pointer"><input type="checkbox" name="trCfgPlat" value="${escHtml(p.id)}" ${selPlats.has(p.id)?'checked':''}> ${escHtml(p.label)}</label>`).join('')}
+    </div>
+    <div class="set-row">
+      <button type="button" class="set-btn primary" onclick="saveTrendsConfig(false)">保存热门采集设置</button>
+      <button type="button" class="set-btn" onclick="saveTrendsConfig(true)">💾 保存并立即采集已选平台</button>
+      <span id="trCfgMsg" class="muted"></span>
+    </div>`;
+}
+async function loadTrendsConfig(){
+  try{
+    const d = await (await fetch('/api/trends/config')).json();
+    if(d.ok) renderTrendsConfigBox(d);
+  }catch(_){}
+}
+async function saveTrendsConfig(runNow){
+  const msg = document.getElementById('trCfgMsg');
+  const plats = Array.from(document.querySelectorAll('input[name="trCfgPlat"]:checked')).map(el=>el.value);
+  if(!plats.length){
+    if(msg){ msg.style.color='#dc2626'; msg.textContent='请至少勾选 1 个采集平台'; }
+    return;
+  }
+  const body = {
+    auto_daily: !!document.getElementById('trCfgAutoDaily')?.checked,
+    interval_hours: Number(document.getElementById('trCfgInterval')?.value || 24),
+    refresh_hour: Number(document.getElementById('trCfgHour')?.value ?? 8),
+    default_platform: document.getElementById('trCfgDefaultPlat')?.value || plats[0],
+    platforms: plats,
+  };
+  if(msg){ msg.style.color='#2563eb'; msg.textContent='正在保存…'; }
+  const r = await fetch('/api/trends/config', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  const d = await r.json();
+  if(!d.ok){
+    if(msg){ msg.style.color='#dc2626'; msg.textContent = d.error || '保存失败'; }
+    return;
+  }
+  await loadTrendsConfig();
+  const msg2 = document.getElementById('trCfgMsg');
+  if(runNow){
+    if(msg2){ msg2.style.color='#2563eb'; msg2.textContent=`已保存，正在采集 ${plats.join('、')}…`; }
+    const dr = await (await fetch('/api/trends/refresh', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({platform:'all'})})).json();
+    if(msg2){ msg2.style.color = dr.ok ? '#16a34a' : '#dc2626'; msg2.textContent = dr.note || dr.error || '采集完成'; }
+  }else if(msg2){
+    msg2.style.color='#16a34a'; msg2.textContent=`已保存（每 ${d.config.interval_hours} 小时采集 ${d.config.platforms.length} 个平台）`;
+  }
+}
+
+function renderTrendPlatformTabs(platforms, activePlat, summary){
+  cachedTrendSummary = summary || cachedTrendSummary || {};
+  const tabs = document.getElementById('trendsTabs');
+  const plats = platforms || [
+    {id:'douyin', label:'抖音热门'}, {id:'xiaohongshu', label:'小红书热门'},
+    {id:'bilibili', label:'B站热门'}, {id:'tiktok', label:'TikTok 热门'}
+  ];
+  if(tabs){
+    tabs.innerHTML = plats.map(p=>{
+      const info = cachedTrendSummary[p.id] || {};
+      const cnt = Number(info.count || 0);
+      const badgeTxt = cnt > 0 ? ` (${cnt})` : ' · 未采集';
+      const on = activePlat === p.id ? 'on' : '';
+      return `<button type="button" class="${on}" onclick="switchTrendPlatform('${escHtml(p.id)}')">${escHtml(p.label)}<small style="opacity:.8">${escHtml(badgeTxt)}</small></button>`;
+    }).join('');
+  }
+  const sel = document.getElementById('trPlatform');
+  if(sel && activePlat) sel.value = activePlat;
+}
 
 function openTrendsModal(){
   const m = document.getElementById('trendsModal');
-  if(m){ m.style.display = 'block'; loadCachedTrends(); }
+  if(m){ m.style.display = 'block'; loadCachedTrends(currentTrendPlatform); }
 }
 function closeTrendsModal(){
   const m = document.getElementById('trendsModal');
   if(m) m.style.display = 'none';
 }
-function renderTrendsGrid(itemsArr, updatedAt, note){
+function switchTrendPlatform(pid){
+  if(!pid) return;
+  currentTrendPlatform = pid;
+  loadCachedTrends(pid);
+}
+function renderTrendsGrid(itemsArr, updatedAt, note, activePlat, platforms, summary){
   cachedTrendItems = itemsArr || [];
+  if(activePlat) currentTrendPlatform = activePlat;
+  if(platforms || summary || activePlat) renderTrendPlatformTabs(platforms, currentTrendPlatform, summary);
   const up = document.getElementById('trendsUpdated');
-  if(up) up.textContent = updatedAt ? (`每日缓存更新于 ${updatedAt}` + (note ? ` · ${note}` : '')) : (note || '');
+  if(up && updatedAt !== null && updatedAt !== undefined) up.textContent = updatedAt ? (`更新于 ${updatedAt}` + (note ? ` · ${note}` : '')) : (note || '');
   const box = document.getElementById('trendsGrid');
   if(!box) return;
   const creator = isCreatorView();
@@ -1805,35 +1904,37 @@ function renderTrendsGrid(itemsArr, updatedAt, note){
     </div>`;
   }).join('') || '<p class="empty">暂无热门数据</p>';
 }
-async function loadCachedTrends(){
+async function loadCachedTrends(platform){
   const box = document.getElementById('trendsGrid');
-  if(box) box.innerHTML = '<p class="muted" style="padding:16px">正在加载每日热门缓存…</p>';
+  if(box) box.innerHTML = '<p class="muted" style="padding:16px">正在加载热门缓存…</p>';
   try{
-    const d = await (await fetch('/api/trends')).json();
-    if(d.ok) renderTrendsGrid(d.items || [], d.updated_at, d.note);
+    const qs = platform ? ('?platform=' + encodeURIComponent(platform)) : '';
+    const d = await (await fetch('/api/trends' + qs)).json();
+    if(d.ok) renderTrendsGrid(d.items || [], d.updated_at, d.note, d.platform, d.platforms, d.cached_platforms);
   }catch(e){ if(box) box.innerHTML = '<p class="warn">加载失败</p>'; }
 }
-async function refreshDailyTrends(){
+async function refreshDailyTrends(mode){
   const msg = document.getElementById('trMsg');
-  const plat = document.getElementById('trPlatform')?.value || 'douyin';
-  if(msg){ msg.style.color='#2563eb'; msg.textContent='正在拉取最新榜单…'; }
+  const plat = mode === 'all' ? 'all' : (document.getElementById('trPlatform')?.value || currentTrendPlatform || 'douyin');
+  if(msg){ msg.style.color='#2563eb'; msg.textContent = (plat==='all') ? '正在批量采集所有已选平台榜单…' : `正在刷新 ${plat} 榜单…`; }
   const d = await (await fetch('/api/trends/refresh', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({platform:plat})})).json();
   if(d.ok){
-    renderTrendsGrid(d.items || [], d.updated_at, d.note);
+    renderTrendsGrid(d.items || [], d.updated_at, d.note, d.platform || (plat==='all' ? currentTrendPlatform : plat), d.platforms, d.cached_platforms);
     if(msg){ msg.style.color='#16a34a'; msg.textContent=d.note || '已更新'; }
   }else{
+    if(d.cached_platforms) renderTrendPlatformTabs(d.platforms, d.platform || currentTrendPlatform, d.cached_platforms);
     if(msg){ msg.style.color='#dc2626'; msg.textContent=d.error || '刷新失败'; }
   }
 }
 async function searchCreatorTrends(){
   const kw = (document.getElementById('trKeyword')?.value || '').trim();
-  const plat = document.getElementById('trPlatform')?.value || 'douyin';
+  const plat = document.getElementById('trPlatform')?.value || currentTrendPlatform || 'douyin';
   const msg = document.getElementById('trMsg');
   if(!kw){ alert('请先输入关键词'); return; }
   if(msg){ msg.style.color='#2563eb'; msg.textContent='正在实时拉取…'; }
   const d = await (await fetch('/api/trends/search', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({keyword:kw, platform:plat})})).json();
   if(d.ok){
-    renderTrendsGrid(d.items || [], d.updated_at, d.note);
+    renderTrendsGrid(d.items || [], d.updated_at, d.note, plat, null, cachedTrendSummary);
     if(msg){ msg.style.color='#16a34a'; msg.textContent=d.note || '拉取完成'; }
   }else{
     if(msg){ msg.style.color='#dc2626'; msg.textContent=d.error || '拉取失败'; }
@@ -1854,7 +1955,7 @@ function toggleTrendCart(ev, idx){
     });
   }
   updateCartUI();
-  renderTrendsGrid(cachedTrendItems, document.getElementById('trendsUpdated')?.textContent || '', '');
+  renderTrendsGrid(cachedTrendItems, null, '');
 }
 async function dropTrendToQueue(idx){
   const it = cachedTrendItems[idx]; if(!it || !it.source_url) return;
@@ -1956,6 +2057,7 @@ async function loadOrders(){
         <button type="button" class="set-btn primary" onclick="viewOrderDetail('${escHtml(rec.id)}')">📄 查看确认单 & 执行包</button>
         ${st!=='in_progress' && st!=='closed' ? `<button type="button" class="set-btn" onclick="changeOrderStatus('${escHtml(rec.id)}','in_progress')">🛠️ 接单制作</button>` : ''}
         ${st!=='closed' ? `<button type="button" class="set-btn" style="background:#dcfce7;color:#166534;border-color:#bbf7d0" onclick="changeOrderStatus('${escHtml(rec.id)}','closed')">✅ 完结订单</button>` : `<button type="button" class="set-btn" onclick="changeOrderStatus('${escHtml(rec.id)}','in_progress')">↩ 重新打开</button>`}
+        <button type="button" class="set-btn" style="color:#dc2626;border-color:#fecaca;background:#fff5f5" onclick="deleteOrder('${escHtml(rec.id)}')">🗑 删除</button>
       </div>
     </div>`;
   }).join('') || '<p class="empty">当前筛选下没有订单记录</p>';
@@ -1976,29 +2078,12 @@ async function changeOrderStatus(pid, status){
   const d = await r.json();
   if(d.ok){ loadOrders(); }
 }
-
-const _origRenderMonV37 = typeof renderMonitorReport === 'function' ? renderMonitorReport : null;
-if(_origRenderMonV37){
-  window.renderMonitorReport = function(d){
-    _origRenderMonV37(d);
-    const cfg = d.config || {};
-    const bEl = document.getElementById('monTikhubBudget');
-    if(bEl) bEl.value = (cfg.tikhub_budget_rmb !== undefined && cfg.tikhub_budget_rmb !== null) ? cfg.tikhub_budget_rmb : 20;
-  };
-}
-const _origSaveMonV37 = typeof saveMonitorConfig === 'function' ? saveMonitorConfig : null;
-if(_origSaveMonV37){
-  window.saveMonitorConfig = async function(){
-    const m = document.getElementById('monCfgMsg');
-    const body = {
-      enabled: document.getElementById('monEnabled')?.checked !== false,
-      interval_minutes: Number(document.getElementById('monInterval')?.value || 15),
-      disk_warn_mb: Number(document.getElementById('monDiskWarn')?.value || 1024),
-      tikhub_budget_rmb: Number(document.getElementById('monTikhubBudget')?.value ?? 20),
-    };
-    const d = await (await fetch('/api/monitor/config', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)})).json();
-    if(m){ m.style.color = d.ok ? '#16a34a' : '#dc2626'; m.textContent = d.ok ? '已保存（含 TikHub 预算上限）' : '保存失败'; }
-  };
+async function deleteOrder(pid){
+  if(!confirm(`确定永久删除客户订单 ${pid} 吗？（不可恢复）`)) return;
+  const r = await fetch('/api/proposals/' + encodeURIComponent(pid), {method:'DELETE'});
+  const d = await r.json();
+  if(d.ok){ loadOrders(); loadOrdersBadge(); }
+  else alert('删除失败：' + (d.error || r.status));
 }
 
 const _origLoadQueueV37 = typeof loadQueue === 'function' ? loadQueue : null;

@@ -73,7 +73,7 @@ def _scene_times(video_path: Path, threshold: float = 0.30, timeout: int = 180) 
     import re
     import subprocess
     cmd = [_find_bin("ffmpeg"), "-hide_banner", "-nostats", "-i", str(video_path),
-           "-vf", f"scale=320:-2,select='gt(scene,{threshold})',showinfo", "-an", "-f", "null", "-"]
+           "-vf", f"scale=320:-2,format=rgb24,select='gt(scene,{threshold})',showinfo", "-an", "-f", "null", "-"]
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=timeout)
     except Exception:
@@ -84,7 +84,7 @@ def _scene_times(video_path: Path, threshold: float = 0.30, timeout: int = 180) 
 def extract_keyframes(video_path: Path, out_dir: Path, duration: float = 0, min_n: int = 6, max_n: int = 12) -> list[dict]:
     """按镜头切换多抽关键帧（让智能体看清镜头节奏、字幕和贴纸出现的时间）。
 
-    镜头切换点 + 均匀补点，相邻 0.8 秒内去重，最多 max_n 张，480p JPG，文件名 kf_01.jpg…
+    镜头切换点 + 均匀补点，相邻 0.8 秒内优先保留真实切镜点，最多 max_n 张，480p JPG，文件名 kf_01.jpg…
     返回 [{"t": 秒, "path": 绝对路径, "kind": "scene" | "uniform"}]，按时间排序。
     """
     import subprocess
@@ -92,15 +92,26 @@ def extract_keyframes(video_path: Path, out_dir: Path, duration: float = 0, min_
     ffmpeg = _find_bin("ffmpeg")
     dur = duration or get_duration(video_path) or 6.0
     scenes = [t for t in _scene_times(video_path) if 0.2 < t < dur - 0.2]
-    cand = [(0.3, "uniform")] + [(t, "scene") for t in scenes]
-    if len(cand) < min_n:
-        step = dur / (min_n + 1)
-        cand += [(step * (i + 1), "uniform") for i in range(min_n)]
-    cand.sort()
     picked: list[tuple[float, str]] = []
-    for t, kind in cand:
+    for t in sorted(scenes):
         if not picked or t - picked[-1][0] >= 0.8:
-            picked.append((t, kind))
+            picked.append((t, "scene"))
+    fillers: list[float] = [0.3]
+    for t in fillers:
+        if 0.0 <= t <= dur and all(abs(t - pt) >= 0.8 for pt, _ in picked):
+            picked.append((t, "uniform"))
+    picked.sort(key=lambda x: x[0])
+    while len(picked) < min_n:
+        bounds = [0.0] + [pt for pt, _ in picked] + [dur]
+        best_gap, best_mid = 0.0, 0.0
+        for a, b in zip(bounds, bounds[1:]):
+            gap = b - a
+            if gap > best_gap:
+                best_gap, best_mid = gap, (a + b) / 2.0
+        if best_gap < 0.8 or any(abs(best_mid - pt) < 0.4 for pt, _ in picked):
+            break
+        picked.append((best_mid, "uniform"))
+        picked.sort(key=lambda x: x[0])
     if len(picked) > max_n:   # 太多：均匀挑 max_n 个，首尾保留
         idx = sorted({round(i * (len(picked) - 1) / (max_n - 1)) for i in range(max_n)})
         picked = [picked[i] for i in idx]

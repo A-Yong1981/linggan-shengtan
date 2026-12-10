@@ -10,17 +10,17 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
-
-import requests
+from urllib.parse import quote
 
 from . import db
 from .config import get_data_dir
-from .resolver import DEFAULT_UA, _resolver_cfg
+from .resolver import _resolver_cfg, _tikhub_req
 from .settings import load_settings, save_settings
 from .tikhub_meter import allow_tikhub, record_usage
 
@@ -46,12 +46,43 @@ COMMERCIAL_CATEGORIES = [
 ]
 
 
+TREND_PLATFORM_IDS = tuple(p["id"] for p in TREND_PLATFORMS)
+
+
+def _normalize_platforms(raw: Any) -> list[str]:
+    if isinstance(raw, str):
+        items = [x.strip().lower() for x in raw.replace("，", ",").split(",") if x.strip()]
+    elif isinstance(raw, (list, tuple, set)):
+        items = [str(x).strip().lower() for x in raw if str(x).strip()]
+    else:
+        items = []
+    valid = []
+    for p in items:
+        if p in TREND_PLATFORM_IDS and p not in valid:
+            valid.append(p)
+    return valid
+
+
 def trends_cfg() -> dict[str, Any]:
     st = dict(load_settings().get("trends") or {})
+    try:
+        interval = max(1, min(int(st.get("interval_hours", 24)), 720))
+    except Exception:
+        interval = 24
+    try:
+        hour = max(0, min(int(st.get("refresh_hour", 8)), 23))
+    except Exception:
+        hour = 8
+    def_plat = str(st.get("default_platform") or "douyin").strip().lower()
+    if def_plat not in TREND_PLATFORM_IDS:
+        def_plat = "douyin"
+    plats = _normalize_platforms(st.get("platforms")) or ["douyin", "xiaohongshu"]
     return {
         "auto_daily": bool(st.get("auto_daily", True)),
-        "refresh_hour": max(0, min(int(st.get("refresh_hour", 8)), 23)),
-        "default_platform": str(st.get("default_platform") or "douyin").strip().lower(),
+        "interval_hours": interval,
+        "refresh_hour": hour,
+        "default_platform": def_plat,
+        "platforms": plats,
     }
 
 
@@ -59,13 +90,24 @@ def update_trends_cfg(patch: dict[str, Any]) -> dict[str, Any]:
     cur = trends_cfg()
     if "auto_daily" in patch:
         cur["auto_daily"] = bool(patch["auto_daily"])
+    if "interval_hours" in patch:
+        try:
+            cur["interval_hours"] = max(1, min(int(patch["interval_hours"]), 720))
+        except Exception:
+            pass
     if "refresh_hour" in patch:
         try:
             cur["refresh_hour"] = max(0, min(int(patch["refresh_hour"]), 23))
         except Exception:
             pass
-    if "default_platform" in patch and str(patch["default_platform"]).strip():
-        cur["default_platform"] = str(patch["default_platform"]).strip().lower()
+    if "default_platform" in patch:
+        dp = str(patch["default_platform"] or "").strip().lower()
+        if dp in TREND_PLATFORM_IDS:
+            cur["default_platform"] = dp
+    if "platforms" in patch:
+        plats = _normalize_platforms(patch["platforms"])
+        if plats:
+            cur["platforms"] = plats
     save_settings({"trends": cur})
     return cur
 
@@ -78,21 +120,81 @@ def _cache_path() -> Path:
 
 def _read_cache() -> dict[str, Any]:
     p = _cache_path()
+    base: dict[str, Any] = {"active_platform": "", "last_auto_epoch": 0.0, "last_auto_day": "", "platforms": {}}
     if p.is_file():
         try:
             d = json.loads(p.read_text(encoding="utf-8"))
             if isinstance(d, dict):
-                return d
+                if isinstance(d.get("platforms"), dict):
+                    base["active_platform"] = str(d.get("active_platform") or "")
+                    base["last_auto_epoch"] = float(d.get("last_auto_epoch") or 0.0)
+                    base["last_auto_day"] = str(d.get("last_auto_day") or "")
+                    for k, v in d["platforms"].items():
+                        if k in TREND_PLATFORM_IDS and isinstance(v, dict):
+                            base["platforms"][k] = v
+                elif isinstance(d.get("items"), list):
+                    # 兼容旧单平台缓存格式：自动迁移为分平台缓存
+                    old_p = str(d.get("platform") or "douyin").strip().lower()
+                    if old_p not in TREND_PLATFORM_IDS:
+                        old_p = "douyin"
+                    base["active_platform"] = old_p
+                    base["last_auto_day"] = str(d.get("updated_day") or "")
+                    base["platforms"][old_p] = {
+                        "updated_at": d.get("updated_at") or "",
+                        "updated_day": d.get("updated_day") or "",
+                        "platform": old_p,
+                        "source": d.get("source") or "cache",
+                        "note": d.get("note") or "",
+                        "items": d.get("items") or [],
+                    }
         except Exception:
             pass
-    return {"updated_at": "", "updated_day": "", "platform": "douyin", "source": "empty", "items": []}
+    return base
 
 
-def _write_cache(payload: dict[str, Any]) -> None:
+def _write_cache(cache_root: dict[str, Any]) -> None:
     p = _cache_path()
     tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.write_text(json.dumps(cache_root, ensure_ascii=False, indent=2), encoding="utf-8")
     os.replace(tmp, p)
+
+
+def _write_platform_cache(platform: str, payload: dict[str, Any], *, mark_auto: bool = False) -> dict[str, Any]:
+    with _LOCK:
+        root = _read_cache()
+        plats = dict(root.get("platforms") or {})
+        plats[platform] = {
+            "updated_at": payload.get("updated_at") or "",
+            "updated_day": payload.get("updated_day") or "",
+            "platform": platform,
+            "source": payload.get("source") or "cache",
+            "note": payload.get("note") or "",
+            "items": payload.get("items") or [],
+        }
+        root["platforms"] = plats
+        root["active_platform"] = platform
+        if mark_auto:
+            root["last_auto_epoch"] = time.time()
+            root["last_auto_day"] = datetime.now().strftime("%Y-%m-%d")
+        _write_cache(root)
+        return root
+
+
+def _cached_summary(root: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    plats = root.get("platforms") or {}
+    out: dict[str, dict[str, Any]] = {}
+    for p in TREND_PLATFORMS:
+        pid = p["id"]
+        entry = plats.get(pid) or {}
+        items = entry.get("items") or []
+        src = str(entry.get("source") or "")
+        out[pid] = {
+            "label": p["label"],
+            "count": len(items) if src != "local_fallback" else 0,
+            "updated_at": entry.get("updated_at") or "",
+            "source": src or "empty",
+        }
+    return out
 
 
 def _fallback_local_items(limit: int = 20) -> list[dict[str, Any]]:
@@ -116,25 +218,57 @@ def _fallback_local_items(limit: int = 20) -> list[dict[str, Any]]:
     return out
 
 
-def _tikhub_headers() -> dict[str, str]:
-    key = _resolver_cfg().get("tikhub_api_key", "")
-    return {"Authorization": f"Bearer {key}", "User-Agent": DEFAULT_UA} if key else {}
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def _https_cover(u: str) -> str:
+    s = str(u or "").strip()
+    if s.startswith("//"):
+        s = "https:" + s
+    elif s.startswith("http://") and "hdslb.com" in s:
+        s = "https://" + s[len("http://"):]
+    return s
+
+
+def _find_cand_list(obj: Any, depth: int = 0) -> list | None:
+    if depth > 4:
+        return None
+    if isinstance(obj, list):
+        return obj if obj else None
+    if isinstance(obj, dict):
+        for k in (
+            "aweme_list", "search_item_list", "objs", "trending_list", "word_list",
+            "trending_search_words", "noteList", "result", "list", "items", "notes",
+            "itemList", "video_list", "data",
+        ):
+            v = obj.get(k)
+            if isinstance(v, list) and v:
+                return v
+        for k in ("data", "result"):
+            sub = obj.get(k)
+            if isinstance(sub, dict):
+                hit = _find_cand_list(sub, depth + 1)
+                if hit:
+                    return hit
+    return None
 
 
 def _extract_list_items(raw: Any, platform: str, category: str) -> list[dict[str, Any]]:
-    """兼容 TikHub 不同榜单/搜索接口的返回结构，统一标准化字段。"""
+    """兼容 TikHub 各平台榜单/搜索返回结构，精准提取并拼装可正常打开的原始链接（v3.7.5 修复版）。"""
+    from urllib.parse import quote
+
     data = raw.get("data") if isinstance(raw, dict) else raw
     cand = None
     if isinstance(data, list):
         cand = data
     elif isinstance(data, dict):
-        for k in ("aweme_list", "data", "list", "items", "word_list", "video_list", "notes", "itemList"):
+        for k in ("aweme_list", "data", "list", "items", "word_list", "video_list", "notes", "itemList", "billboard_data"):
             v = data.get(k)
             if isinstance(v, list) and v:
                 cand = v
                 break
         if cand is None and isinstance(data.get("data"), dict):
-            for k in ("aweme_list", "list", "items", "video_list"):
+            for k in ("aweme_list", "list", "items", "video_list", "word_list", "billboard_data", "notes"):
                 v = data["data"].get(k)
                 if isinstance(v, list) and v:
                     cand = v
@@ -146,18 +280,78 @@ def _extract_list_items(raw: Any, platform: str, category: str) -> list[dict[str
     for idx, x in enumerate(cand[:30], 1):
         if not isinstance(x, dict):
             continue
-        # 兼容 aweme_info 嵌套
+        # 兼容常见嵌套结构（抖音 aweme_info / 小红书 note_card）
         obj = x.get("aweme_info") if isinstance(x.get("aweme_info"), dict) else x
-        title = str(obj.get("desc") or obj.get("title") or obj.get("word") or obj.get("sentence") or "").strip()
+        note_card = obj.get("note_card") if isinstance(obj.get("note_card"), dict) else {}
+
+        title = str(
+            obj.get("desc")
+            or obj.get("title")
+            or note_card.get("display_title")
+            or note_card.get("title")
+            or obj.get("word")
+            or obj.get("sentence")
+            or ""
+        ).strip()
         if not title:
             continue
-        aweme_id = str(obj.get("aweme_id") or obj.get("item_id") or obj.get("id") or obj.get("bvid") or f"{idx}")
-        url = str(obj.get("share_url") or obj.get("url") or obj.get("link") or "").strip()
-        if not url and platform == "douyin" and aweme_id.isdigit():
-            url = f"https://www.douyin.com/video/{aweme_id}"
-        elif not url and platform == "bilibili" and aweme_id.startswith("BV"):
-            url = f"https://www.bilibili.com/video/{aweme_id}"
 
+        # 提取各平台真实作品 ID
+        raw_aweme_id = str(obj.get("aweme_id") or "").strip()
+        raw_bvid = str(obj.get("bvid") or "").strip()
+        raw_note_id = str(obj.get("note_id") or note_card.get("note_id") or obj.get("id") or "").strip()
+        item_id = raw_aweme_id or raw_bvid or raw_note_id or str(obj.get("item_id") or obj.get("sentence_id") or idx)
+
+        # 提取作者信息
+        author_obj = (
+            obj.get("author") if isinstance(obj.get("author"), dict)
+            else (note_card.get("user") if isinstance(note_card.get("user"), dict)
+                  else (obj.get("user") if isinstance(obj.get("user"), dict)
+                        else (obj.get("owner") if isinstance(obj.get("owner"), dict) else {})))
+        )
+        author = str(author_obj.get("nickname") or author_obj.get("nick_name") or author_obj.get("name") or author_obj.get("unique_id") or "").strip()
+        unique_id = str(author_obj.get("unique_id") or "").strip()
+
+        # 精准提取或拼装可打开的原始链接（修复抖音 404 及其他平台无链接问题）
+        share_info = obj.get("share_info") if isinstance(obj.get("share_info"), dict) else {}
+        url = str(
+            obj.get("share_url")
+            or share_info.get("share_url")
+            or obj.get("short_link_v2")
+            or obj.get("short_link")
+            or obj.get("url")
+            or obj.get("link")
+            or ""
+        ).strip()
+        if url and not url.startswith(("http://", "https://")):
+            url = ""
+
+        if platform == "douyin":
+            # 只有明确存在 18~20 位纯数字 aweme_id（真实视频）才拼 /video/，避免把热搜词条 sentence_id 误拼成死链
+            if raw_aweme_id.isdigit() and len(raw_aweme_id) >= 18:
+                url = f"https://www.douyin.com/video/{raw_aweme_id}"
+            elif not url or "/video/" in url and not (raw_aweme_id.isdigit() and len(raw_aweme_id) >= 18):
+                url = f"https://www.douyin.com/search/{quote(title[:30])}"
+        elif platform == "xiaohongshu":
+            if not url and raw_note_id and len(raw_note_id) >= 16:
+                xsec = str(obj.get("xsec_token") or note_card.get("xsec_token") or "").strip()
+                url = f"https://www.xiaohongshu.com/explore/{raw_note_id}" + (f"?xsec_token={quote(xsec)}&xsec_source=pc_feed" if xsec else "")
+            elif not url:
+                url = f"https://www.xiaohongshu.com/search_result?keyword={quote(title[:30])}"
+        elif platform == "bilibili":
+            if raw_bvid.startswith("BV"):
+                url = f"https://www.bilibili.com/video/{raw_bvid}"
+            elif not url and str(obj.get("aid") or "").isdigit():
+                url = f"https://www.bilibili.com/video/av{obj.get('aid')}"
+        elif platform == "tiktok":
+            tid = raw_aweme_id or (str(obj.get("id") or "").strip() if str(obj.get("id") or "").strip().isdigit() else "")
+            if not url and tid:
+                if unique_id:
+                    url = f"https://www.tiktok.com/@{unique_id}/video/{tid}"
+                else:
+                    url = f"https://www.tiktok.com/t/{tid}"
+
+        # 提取封面图
         video = obj.get("video") if isinstance(obj.get("video"), dict) else {}
         cover = ""
         for ck in ("cover", "origin_cover", "dynamic_cover"):
@@ -166,13 +360,26 @@ def _extract_list_items(raw: Any, platform: str, category: str) -> list[dict[str
                 cover = str(cv["url_list"][0])
                 break
         if not cover:
+            wc = obj.get("word_cover")
+            if isinstance(wc, dict) and wc.get("url_list"):
+                cover = str(wc["url_list"][0])
+        if not cover and isinstance(note_card.get("cover"), dict):
+            cover = str(note_card["cover"].get("url_default") or note_card["cover"].get("url") or "").strip()
+        if not cover:
             cover = str(obj.get("cover") or obj.get("pic") or obj.get("thumbnail") or "").strip()
 
-        author_obj = obj.get("author") if isinstance(obj.get("author"), dict) else {}
-        author = str(author_obj.get("nickname") or author_obj.get("name") or obj.get("owner", {}).get("name", "") if isinstance(obj.get("owner"), dict) else "").strip()
-
         stats = obj.get("statistics") if isinstance(obj.get("statistics"), dict) else {}
-        digg = stats.get("digg_count") or obj.get("hot_value") or obj.get("play") or obj.get("likes") or ""
+        interact = note_card.get("interact_info") if isinstance(note_card.get("interact_info"), dict) else {}
+        stat_b = obj.get("stat") if isinstance(obj.get("stat"), dict) else {}
+        digg = (
+            stats.get("digg_count")
+            or interact.get("liked_count")
+            or stat_b.get("view")
+            or obj.get("hot_value")
+            or obj.get("play")
+            or obj.get("likes")
+            or ""
+        )
         if isinstance(digg, (int, float)) and digg >= 10000:
             hot_str = f"{digg / 10000:.1f}w"
         else:
@@ -180,11 +387,11 @@ def _extract_list_items(raw: Any, platform: str, category: str) -> list[dict[str
 
         out.append({
             "rank": idx,
-            "id": f"trend_{platform}_{aweme_id}",
+            "id": f"trend_{platform}_{item_id}",
             "title": title[:80],
             "author": author[:40],
             "platform": platform,
-            "category": category or "综合商业爆款",
+            "category": category or "每日热门风向",
             "hot_value": hot_str,
             "cover": cover,
             "is_local_cover": False,
@@ -194,62 +401,13 @@ def _extract_list_items(raw: Any, platform: str, category: str) -> list[dict[str
 
 
 def fetch_daily_trends(platform: str = "douyin", force: bool = False) -> dict[str, Any]:
-    """拉取每日热门榜单并写入本地缓存（$0.001/次）。供后台定时任务或创作者手动刷新调用。"""
-    platform = (platform or trends_cfg()["default_platform"] or "douyin").strip().lower()
-    key = _resolver_cfg().get("tikhub_api_key", "")
-    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    today = datetime.now().strftime("%Y-%m-%d")
-
-    if not key:
-        items = _fallback_local_items(20)
-        payload = {
-            "ok": True, "updated_at": now_str, "updated_day": today,
-            "platform": platform, "source": "local_fallback",
-            "note": "未配置 TikHub API Key，当前展示本库精选案例（配置后每日自动拉取平台热门）",
-            "items": items,
-        }
-        _write_cache(payload)
-        return payload
-
-    ok_budget, reason = allow_tikhub("trends")
-    if not ok_budget:
-        cache = _read_cache()
-        return {
-            "ok": False, "error": reason,
-            "updated_at": cache.get("updated_at", ""),
-            "items": cache.get("items") or _fallback_local_items(20),
-        }
-
-    # 按平台映射 TikHub $0.001 榜单端点
-    endpoint_map = {
-        "douyin": ("https://api.tikhub.io/api/v1/douyin/billboard/fetch_hot_video_list", {"page": 1, "page_size": 20}),
-        "xiaohongshu": ("https://api.tikhub.io/api/v1/xiaohongshu/web/get_home_feed", {"category": "homefeed_recommend"}),
-        "bilibili": ("https://api.tikhub.io/api/v1/bilibili/web/fetch_com_popular", {"pn": 1, "ps": 20}),
-        "tiktok": ("https://api.tikhub.io/api/v1/tiktok/app/v3/fetch_trending_feed", {"count": 20}),
-    }
-    ep, params = endpoint_map.get(platform, endpoint_map["douyin"])
-    try:
-        r = requests.get(ep, params=params, headers=_tikhub_headers(), timeout=25)
-        record_usage("tikhub", action="trends", platform=platform, ok=(r.status_code == 200), detail=f"HTTP {r.status_code}")
-        if r.status_code != 200:
-            return {"ok": False, "error": f"TikHub 榜单接口返回 HTTP {r.status_code}", "items": _read_cache().get("items") or []}
-        items = _extract_list_items(r.json(), platform=platform, category="每日热门风向")
-        if not items:
-            items = _fallback_local_items(20)
-            note = "平台榜单返回为空，已回退显示本库精选"
-            src = "local_fallback"
-        else:
-            note = f"已更新 {platform} 每日热门 {len(items)} 条"
-            src = "tikhub_daily"
-        payload = {
-            "ok": True, "updated_at": now_str, "updated_day": today,
-            "platform": platform, "source": src, "note": note, "items": items,
-        }
-        _write_cache(payload)
-        return payload
-    except Exception as e:
-        record_usage("tikhub", action="trends", platform=platform, ok=False, detail=str(e)[:80])
-        return {"ok": False, "error": f"拉取热榜失败：{type(e).__name__}: {str(e)[:140]}", "items": _read_cache().get("items") or []}
+    """拉取单个或全部已选平台每日热门榜单并分桶缓存。"""
+    raw = (platform or "").strip().lower()
+    if raw == "all":
+        return fetch_selected_trends()
+    if "," in raw:
+        return fetch_selected_trends(_normalize_platforms(raw))
+    return _fetch_one_platform(raw or trends_cfg()["default_platform"])
 
 
 def creator_search_trends(keyword: str, platform: str = "douyin") -> dict[str, Any]:
@@ -267,61 +425,85 @@ def creator_search_trends(keyword: str, platform: str = "douyin") -> dict[str, A
 
     platform = (platform or "douyin").strip().lower()
     if platform == "xiaohongshu":
-        ep = "https://api.tikhub.io/api/v1/xiaohongshu/web/search_notes"
-        params = {"keyword": kw, "page": 1}
+        ep_list = [
+            ("POST", "/api/v1/xiaohongshu/pgy/get_content_square", None, {"biz_type": 1, "page_num": 1, "page_size": 20, "search_word": kw}),
+            ("GET", "/api/v1/xiaohongshu/app_v2/search_notes", {"keyword": kw, "page": 1, "sort_type": "general", "note_type": "不限", "time_filter": "不限"}, None),
+        ]
     elif platform == "bilibili":
-        ep = "https://api.tikhub.io/api/v1/bilibili/web/fetch_general_search"
-        params = {"keyword": kw, "page": 1}
+        ep_list = [
+            ("GET", "/api/v1/bilibili/web/fetch_general_search", {"keyword": kw, "order": "totalrank", "page": 1, "page_size": 20}, None),
+        ]
     elif platform == "tiktok":
-        ep = "https://api.tikhub.io/api/v1/tiktok/app/v3/fetch_video_search_result"
-        params = {"keyword": kw, "count": 20}
+        ep_list = [
+            ("GET", "/api/v1/tiktok/app/v3/fetch_video_search_result", {"keyword": kw, "offset": 0, "count": 20, "sort_type": 0, "publish_time": 0, "region": "US"}, None),
+            ("GET", "/api/v1/tiktok/web/fetch_general_search", {"keyword": kw, "offset": 0}, None),
+        ]
     else:
-        ep = "https://api.tikhub.io/api/v1/douyin/search/fetch_video_search_v1"
-        params = {"keyword": kw, "count": 20, "sort_type": 1}
+        ep_list = [
+            ("POST", "/api/v1/douyin/search/fetch_general_search_v1", None, {"keyword": kw, "cursor": 0, "sort_type": "0"}),
+            ("POST", "/api/v1/douyin/search/fetch_general_search_v2", None, {"keyword": kw, "cursor": 0, "sort_type": "0"}),
+        ]
 
-    try:
-        r = requests.get(ep, params=params, headers=_tikhub_headers(), timeout=30)
-        record_usage("tikhub", action="search", platform=platform, ok=(r.status_code == 200), detail=f"kw={kw[:20]} HTTP {r.status_code}")
-        if r.status_code != 200:
-            return {"ok": False, "error": f"TikHub 搜索返回 HTTP {r.status_code}：{(r.text or '')[:120]}"}
-        items = _extract_list_items(r.json(), platform=platform, category=f"自定义搜索：{kw}")
-        return {
-            "ok": True,
-            "platform": platform,
-            "keyword": kw,
-            "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            "source": "tikhub_creator_search",
-            "note": f"创作者实时拉取「{kw}」共 {len(items)} 条（本次预估 $0.01）",
-            "items": items,
-        }
-    except Exception as e:
-        record_usage("tikhub", action="search", platform=platform, ok=False, detail=str(e)[:80])
-        return {"ok": False, "error": f"自定义拉取失败：{type(e).__name__}: {str(e)[:140]}"}
+    last_err = ""
+    for method, ep, params, jbody in ep_list:
+        r, err = _tikhub_req(method, ep, key=key, params=params, json_body=jbody, timeout=30)
+        ok_http = r is not None and r.status_code == 200
+        record_usage("tikhub", action="search", platform=platform, ok=ok_http,
+                     detail=f"kw={kw[:20]} " + (f"HTTP {r.status_code}" if r is not None else err[:60]))
+        if ok_http:
+            try:
+                items = _extract_list_items(r.json(), platform=platform, category=f"自定义搜索：{kw}")
+            except Exception as e:
+                last_err = f"响应解析失败：{e}"
+                continue
+            return {
+                "ok": True,
+                "platform": platform,
+                "keyword": kw,
+                "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "source": "tikhub_creator_search",
+                "note": f"创作者实时拉取「{kw}」共 {len(items)} 条（本次预估 $0.01）",
+                "items": items,
+            }
+        last_err = err or (f"HTTP {r.status_code}：{(r.text or '')[:100]}" if r is not None else "连接失败")
+    return {"ok": False, "error": f"TikHub 搜索失败：{last_err}"}
 
 
-def get_cached_trends() -> dict[str, Any]:
-    """客户与创作者默认查看入口：只读本地缓存，绝不触发实时付费请求。"""
-    cache = _read_cache()
-    items = cache.get("items") or []
+def get_cached_trends(platform: str = "") -> dict[str, Any]:
+    """客户与创作者分平台查看入口：只读对应平台的本地缓存，绝不触发实时付费请求。"""
+    root = _read_cache()
+    cfg = trends_cfg()
+    req_plat = (platform or "").strip().lower()
+    if req_plat not in TREND_PLATFORM_IDS:
+        act = str(root.get("active_platform") or "").strip().lower()
+        req_plat = cfg["default_platform"] if cfg["default_platform"] in TREND_PLATFORM_IDS else (act if act in TREND_PLATFORM_IDS else "douyin")
+    entry = dict((root.get("platforms") or {}).get(req_plat) or {})
+    items = entry.get("items") or []
+    src = entry.get("source") or "cache"
+    note = entry.get("note") or ""
+    updated_at = entry.get("updated_at") or ""
     if not items:
         items = _fallback_local_items(16)
-        cache["source"] = "local_fallback"
-        cache["note"] = "尚未拉取今日平台热榜，当前展示本库精选案例"
+        src = "local_fallback"
+        plat_label = next((p["label"] for p in TREND_PLATFORMS if p["id"] == req_plat), req_plat)
+        note = f"{plat_label} 尚未采集，当前展示本库精选案例"
+        updated_at = updated_at or "尚未采集"
     return {
         "ok": True,
-        "updated_at": cache.get("updated_at") or "尚未更新",
-        "platform": cache.get("platform") or trends_cfg()["default_platform"],
-        "source": cache.get("source") or "cache",
-        "note": cache.get("note") or "",
+        "updated_at": updated_at,
+        "platform": req_plat,
+        "source": src,
+        "note": note,
         "platforms": TREND_PLATFORMS,
+        "cached_platforms": _cached_summary(root),
         "categories": COMMERCIAL_CATEGORIES,
-        "config": trends_cfg(),
+        "config": cfg,
         "items": items,
     }
 
 
 def start_daily_trends_scheduler() -> None:
-    """后台守护线程：每天定时刷新一次热门缓存，避免客户频繁触发 API。"""
+    """后台守护线程：按配置的开关、采集周期与已选平台自动定时刷新热门缓存。"""
     global _SCHED_STARTED
     with _LOCK:
         if _SCHED_STARTED:
@@ -334,13 +516,24 @@ def start_daily_trends_scheduler() -> None:
             try:
                 cfg = trends_cfg()
                 if cfg["auto_daily"] and _resolver_cfg().get("tikhub_api_key"):
-                    cache = _read_cache()
-                    today = datetime.now().strftime("%Y-%m-%d")
-                    now_hour = datetime.now().hour
-                    if cache.get("updated_day") != today and now_hour >= cfg["refresh_hour"]:
-                        fetch_daily_trends(platform=cfg["default_platform"])
+                    root = _read_cache()
+                    last_ep = float(root.get("last_auto_epoch") or 0.0)
+                    last_day = str(root.get("last_auto_day") or "")
+                    now_ep = time.time()
+                    now = datetime.now()
+                    today = now.strftime("%Y-%m-%d")
+                    interval_sec = int(cfg["interval_hours"]) * 3600
+                    due = False
+                    if cfg["interval_hours"] == 24:
+                        due = (last_day != today and now.hour >= cfg["refresh_hour"]) or (
+                            last_ep > 0 and now_ep - last_ep >= interval_sec
+                        )
+                    else:
+                        due = (last_ep == 0.0) or ((now_ep - last_ep) >= interval_sec)
+                    if due:
+                        fetch_selected_trends(cfg["platforms"], mark_auto=True)
             except Exception:
                 pass
-            time.sleep(1800)  # 每 30 分钟检查一次是否到了每日刷新时间
+            time.sleep(900)  # 每 15 分钟检查一次采集周期
 
     threading.Thread(target=_loop, daemon=True, name="linggan-daily-trends").start()

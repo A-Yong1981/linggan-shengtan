@@ -114,9 +114,9 @@ def main():
                                                       "proxy_mode": "none"}, timeout=5)
 
         # 1. 丢个灵感（分享口令）→ 入队不下载
-        share = "9.48 复制打开抖音，看看【水果店爆款】 https://v.douyin.com/abc123/ 砂糖橘"
+        share = "9.48 复制打开小红书，看看【水果店爆款】 https://www.xiaohongshu.com/explore/abc123/ 砂糖橘"
         q = requests.post(f"{base}/api/items", data={"url": share}, timeout=10).json()
-        assert q["ok"] and q["analysis_status"] == "queued" and q["source_url"] == "https://v.douyin.com/abc123/", q
+        assert q["ok"] and q["analysis_status"] == "queued" and q["source_url"] == "https://www.xiaohongshu.com/explore/abc123/", q
 
         # 2. 只能看图的智能体领取 → 下载、抽 3 帧、立即删临时视频
         c1 = mcp("claim_inspiration", {"id": q["id"], "analysis_capability": "images"})
@@ -140,7 +140,7 @@ def main():
 
         # 4. 风控拦截 → 降级存封面（仍是视频素材）
         orig = __import__("app.resolver", fromlist=["_try_cobalt"])._try_cobalt
-        q3 = requests.post(f"{base}/api/items", data={"url": "https://v.douyin.com/blocked/"}, timeout=10).json()
+        q3 = requests.post(f"{base}/api/items", data={"url": "https://www.xiaohongshu.com/explore/blocked/"}, timeout=10).json()
         import app.resolver as res_mod
         res_mod._try_cobalt = lambda u: {"media_url": f"http://127.0.0.1:{srv_port}/media/blocked.mp4",
                                          "cover_url": f"http://127.0.0.1:{srv_port}/media/cover.jpg",
