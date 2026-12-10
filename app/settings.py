@@ -50,6 +50,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "timeout": 10,
         "image_enabled": True,
     },
+    "monitor": {"enabled": True, "interval_minutes": 15, "disk_warn_mb": 1024},
     "asr": {
         "platform": "",
         "provider": "auto",              # auto | openai_compat | faster_whisper | none

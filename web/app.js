@@ -1688,3 +1688,76 @@ async function testAsrConfig(){
 // 打开设置 / 进入工作台时，向量设置加载完顺带加载语音转写设置
 const _loadVectorConfigOrig = loadVectorConfig;
 loadVectorConfig = async function(){ await _loadVectorConfigOrig(); loadAsrConfig(); };
+
+
+// ---------- 全自动链路监控面板（v3.6） ----------
+async function loadMonitorSummary(){
+  const b = document.getElementById('monitorBadge');
+  if(!b) return;
+  try{
+    const d = await (await fetch('/api/monitor/status')).json();
+    if(!d.ok){ b.textContent = '需先解锁工作台'; return; }
+    if(d.overall === 'ok'){ b.style.color = '#16a34a'; b.textContent = `全部正常 · 上次巡检 ${d.checked_at}`; }
+    else if(d.overall === 'warn'){ b.style.color = '#d97706'; b.textContent = `⚠ ${d.warn_count} 项预警 · ${d.checked_at}`; }
+    else{ b.style.color = '#dc2626'; b.textContent = `✗ ${d.error_count} 项异常 / ${d.warn_count} 项预警 · ${d.checked_at}`; }
+  }catch(_){ b.textContent = '暂不可用'; }
+}
+function openMonitorModal(){
+  const m = document.getElementById('monitorModal');
+  if(m){ m.style.display = 'block'; fetchMonitorReport(); }
+}
+function closeMonitorModal(){
+  const m = document.getElementById('monitorModal');
+  if(m) m.style.display = 'none';
+  loadMonitorSummary();
+}
+function renderMonitorReport(d){
+  const ov = document.getElementById('monOverall');
+  const box = document.getElementById('monChecks');
+  const evBox = document.getElementById('monEvents');
+  const cfg = d.config || {};
+  const en = document.getElementById('monEnabled'); if(en) en.checked = cfg.enabled !== false;
+  const iv = document.getElementById('monInterval'); if(iv) iv.value = cfg.interval_minutes || 15;
+  const dw = document.getElementById('monDiskWarn'); if(dw) dw.value = cfg.disk_warn_mb || 1024;
+  if(ov){
+    const txt = d.overall==='ok' ? '✅ 全链路运行正常' : (d.overall==='warn' ? `⚠️ 发现 ${d.warn_count} 项预警` : `❌ 发现 ${d.error_count} 项异常、${d.warn_count} 项预警`);
+    ov.style.color = d.overall==='ok' ? '#16a34a' : (d.overall==='warn' ? '#d97706' : '#dc2626');
+    ov.textContent = `${txt}（${d.deep?'深度探测':'常规巡检'}，耗时 ${d.duration_ms||0}ms · ${d.checked_at||''}）`;
+  }
+  const stMap = {ok:['正常','#16a34a','#dcfce7'], warn:['预警','#b45309','#fef3c7'], error:['异常','#dc2626','#fee2e2'], skipped:['未启用','#64748b','#f1f5f9']};
+  if(box){
+    box.innerHTML = (d.checks||[]).map(c=>{
+      const [lbl, fg, bg] = stMap[c.status] || stMap.skipped;
+      return `<div style="display:flex;justify-content:space-between;gap:12px;padding:10px;border-bottom:1px solid #f1f5f9;align-items:flex-start">
+        <div style="flex:1"><div style="font-weight:700;font-size:13.5px">${escHtml(c.name)} ${c.latency_ms?`<small class="muted">${c.latency_ms}ms</small>`:""}</div>
+        <div style="font-size:12.5px;color:#334155;margin-top:3px">${escHtml(c.detail)}</div>
+        ${c.advice?`<div style="font-size:12px;color:#b45309;margin-top:2px">建议：${escHtml(c.advice)}</div>`:""}</div>
+        <span style="padding:3px 10px;border-radius:999px;font-size:12px;font-weight:700;color:${fg};background:${bg};white-space:nowrap">${lbl}</span>
+      </div>`;
+    }).join('');
+  }
+  if(evBox){
+    const evs = d.events || [];
+    evBox.innerHTML = evs.length ? evs.map(e=>`<div style="padding:4px 0;border-bottom:1px solid #f1f5f9"><span class="muted">${escHtml(e.ts)}</span> <b style="color:${e.level==='error'?'#dc2626':'#d97706'}">[${escHtml(e.module)}]</b> ${escHtml(e.message)}</div>`).join('') : '<span class="muted">暂无异常告警记录</span>';
+  }
+}
+async function fetchMonitorReport(){
+  const d = await (await fetch('/api/monitor/status')).json();
+  if(d.ok) renderMonitorReport(d);
+}
+async function runMonitorNow(deep){
+  const ov = document.getElementById('monOverall');
+  if(ov){ ov.style.color='#2563eb'; ov.textContent = deep ? '正在执行深度测速与额度探测…' : '正在执行全链路巡检…'; }
+  const d = await (await fetch('/api/monitor/run', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({deep:!!deep})})).json();
+  if(d.ok) renderMonitorReport(d);
+}
+async function saveMonitorConfig(){
+  const m = document.getElementById('monCfgMsg');
+  const body = {enabled: document.getElementById('monEnabled').checked, interval_minutes: Number(document.getElementById('monInterval').value||15), disk_warn_mb: Number(document.getElementById('monDiskWarn').value||1024)};
+  const d = await (await fetch('/api/monitor/config', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)})).json();
+  if(m){ m.style.color = d.ok ? '#16a34a' : '#dc2626'; m.textContent = d.ok ? '已保存' : '保存失败'; }
+}
+const _origOpenSettingsForMon = typeof openSettingsModal === 'function' ? openSettingsModal : null;
+if(_origOpenSettingsForMon){
+  window.openSettingsModal = function(){ _origOpenSettingsForMon(); loadMonitorSummary(); };
+}

@@ -61,6 +61,8 @@ def _startup():
     ensure_dirs()
     db.init_db()
     start_background_purger()
+    from .monitor import start_background_monitor
+    start_background_monitor()
     import threading as _th
     from .vector_memory import ensure_backend_consistency
     _th.Thread(target=ensure_backend_consistency, daemon=True, name="linggan-vec-check").start()
@@ -172,7 +174,7 @@ def _is_creator_only_request(request: Request) -> bool:
     if p.startswith(("/api/relay", "/api/storage", "/api/ai-config", "/api/resolver-config",
                      "/api/autostart", "/api/admin/", "/api/temp-video", "/api/tasks", "/api/library",
                      "/api/memory", "/api/mcp-status", "/api/mcp-auth", "/api/mcp-clients", "/api/vector-config",
-                     "/api/asr-config", "/api/config/")):
+                     "/api/asr-config", "/api/monitor", "/api/config/")):
         return True
     if p.startswith("/api/proposals") and (m != "POST" or p != "/api/proposals"):
         return True
@@ -598,6 +600,32 @@ async def vector_config_test(request: Request):
     body = await request.json() or {}
     return await run_in_threadpool(test_services, body)
 
+
+
+# ---------- 全自动链路监控（v3.6） ----------
+
+@app.get("/api/monitor/status")
+async def monitor_status():
+    from .monitor import get_status
+    return await run_in_threadpool(get_status)
+
+
+@app.post("/api/monitor/run")
+async def monitor_run(request: Request):
+    from .monitor import run_check
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    deep = bool((body or {}).get("deep", False))
+    return await run_in_threadpool(run_check, deep)
+
+
+@app.post("/api/monitor/config")
+async def monitor_config_save(request: Request):
+    from .monitor import update_monitor_cfg
+    body = await request.json() or {}
+    return {"ok": True, "config": update_monitor_cfg(body)}
 
 @app.get("/api/asr-config")
 def asr_config_get():

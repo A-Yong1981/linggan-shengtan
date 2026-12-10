@@ -143,7 +143,14 @@
       <h2>⚙️ 工作台设置</h2>
       <button type="button" class="btn-ghost" onclick="closeSettingsModal()">关闭 ✕</button>
     </div>
-    <div class="settings-section">
+      <div class="settings-section">
+    <h3>🩺 全自动链路监控（磁盘 / API 额度 / 向量 / 代理 / 队列） <span id="monitorBadge" style="font-weight:500;font-size:12px;color:#64748b">加载中…</span></h3>
+    <div class="set-row">
+      <button type="button" class="set-btn primary" onclick="openMonitorModal()">📊 打开全链路监控面板</button>
+      <button type="button" class="set-btn" onclick="loadMonitorSummary()">刷新状态</button>
+    </div>
+  </div>
+<div class="settings-section">
       <h3>🤖 AI 检索与拆解智能体（国内 / 美国主流模型 + 代理） <span id="aiBadge" style="font-weight:500;font-size:12px;color:#64748b">加载中…</span></h3>
       <div id="aiConfigBox" style="font-size:13px;line-height:1.7"></div>
     </div>
@@ -287,4 +294,34 @@
   </div>
 </div>
 <script src="app.js"></script>
+
+<!-- 全自动链路监控面板弹窗（v3.6） -->
+<div id="monitorModal" class="prop-modal creator-only" onclick="if(event.target===this)closeMonitorModal()">
+  <div class="prop-box log-box">
+    <div class="modal-head">
+      <h2>🩺 全自动链路监控面板</h2>
+      <button type="button" class="btn-ghost" onclick="closeMonitorModal()">关闭 ✕</button>
+    </div>
+    <div class="set-row" style="justify-content:space-between;background:#f8fafc;padding:10px 12px;border-radius:10px;border:1px solid #e2e8f0">
+      <div id="monOverall" style="font-size:13.5px;font-weight:700">加载中…</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="set-btn" onclick="runMonitorNow(false)">🔄 立即巡检</button>
+        <button type="button" class="set-btn primary" onclick="runMonitorNow(true)">⚡ 深度测速 & 额度探测</button>
+      </div>
+    </div>
+    <div class="set-row" style="margin:8px 0;font-size:12.5px">
+      <label><input type="checkbox" id="monEnabled"> 开启后台定时自动巡检</label>
+      <label>巡检间隔（分钟）<input id="monInterval" type="number" min="1" max="1440" class="set-input" style="width:76px"></label>
+      <label>磁盘预警线（MB）<input id="monDiskWarn" type="number" min="100" max="102400" class="set-input" style="width:92px"></label>
+      <button type="button" class="set-btn" onclick="saveMonitorConfig()">保存监控配置</button>
+      <span id="monCfgMsg" class="muted"></span>
+    </div>
+    <div id="monChecks" class="log-scroll" style="padding:10px;min-height:220px"></div>
+    <details style="margin-top:10px">
+      <summary style="cursor:pointer;font-size:13px;font-weight:700;color:#334155">📜 最近异常告警记录</summary>
+      <div id="monEvents" style="max-height:180px;overflow:auto;margin-top:6px;font-size:12px;border:1px solid #e2e8f0;border-radius:8px;padding:8px;background:#fff"></div>
+    </details>
+  </div>
+</div>
+
 </body></html>
