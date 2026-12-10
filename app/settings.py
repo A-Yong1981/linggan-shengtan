@@ -50,7 +50,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "timeout": 10,
         "image_enabled": True,
     },
-    "monitor": {"enabled": True, "interval_minutes": 15, "disk_warn_mb": 1024},
+    "monitor": {"enabled": True, "interval_minutes": 15, "disk_warn_mb": 1024, "tikhub_budget_rmb": 20.0, "usd_cny_rate": 7.0, "tikhub_warn_pct": 80},
+    "trends": {"auto_daily": True, "refresh_hour": 8, "default_platform": "douyin"},
     "asr": {
         "platform": "",
         "provider": "auto",              # auto | openai_compat | faster_whisper | none

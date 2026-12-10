@@ -61,6 +61,8 @@ def _startup():
     ensure_dirs()
     db.init_db()
     start_background_purger()
+    from .trends import start_daily_trends_scheduler
+    start_daily_trends_scheduler()
     from .monitor import start_background_monitor
     start_background_monitor()
     import threading as _th
@@ -174,7 +176,7 @@ def _is_creator_only_request(request: Request) -> bool:
     if p.startswith(("/api/relay", "/api/storage", "/api/ai-config", "/api/resolver-config",
                      "/api/autostart", "/api/admin/", "/api/temp-video", "/api/tasks", "/api/library",
                      "/api/memory", "/api/mcp-status", "/api/mcp-auth", "/api/mcp-clients", "/api/vector-config",
-                     "/api/asr-config", "/api/monitor", "/api/config/")):
+                     "/api/asr-config", "/api/trends/refresh", "/api/trends/search", "/api/trends/config", "/api/monitor", "/api/config/")):
         return True
     if p.startswith("/api/proposals") and (m != "POST" or p != "/api/proposals"):
         return True
@@ -1020,8 +1022,9 @@ async def create_proposal(request: Request):
 
 
 @app.get("/api/proposals")
-def list_proposals(limit: int = 50):
-    return {"ok": True, "proposals": proposals.list_all(max(1, min(int(limit or 50), 200)))}
+def list_proposals(limit: int = 50, status: str = "", q: str = ""):
+    rows = proposals.list_all(max(1, min(int(limit or 50), 200)), status=status, q=q)
+    return {"ok": True, "proposals": rows, "pending_orders": proposals.pending_count()}
 
 
 @app.get("/api/proposals/{pid}")
@@ -1041,8 +1044,9 @@ async def regenerate_proposal(pid: str, request: Request):
 @app.post("/api/proposals/{pid}/status")
 async def proposal_status(pid: str, request: Request):
     body = await request.json() or {}
-    rec = proposals.set_status(pid, str(body.get("status") or ""))
-    return {"ok": True, "proposal": rec} if rec else JSONResponse({"ok": False, "error": "没找到这张意向单"}, status_code=404)
+    note = body.get("creator_note") if "creator_note" in body else None
+    rec = proposals.set_status(pid, str(body.get("status") or ""), creator_note=note)
+    return {"ok": True, "proposal": rec, "pending_orders": proposals.pending_count()} if rec else JSONResponse({"ok": False, "error": "没找到这张意向单"}, status_code=404)
 
 
 @app.post("/api/admin/rebuild")

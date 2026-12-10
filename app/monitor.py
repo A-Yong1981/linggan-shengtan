@@ -1,14 +1,4 @@
-"""全自动链路监控（v3.6）：后台定时巡检 + 一键即时诊断 + 异常事件记录。
-
-监控覆盖全链路：
-  1. 磁盘与存储：数据目录可读写、磁盘剩余空间预警、SQLite 数据库读写；
-  2. 核心工具：ffmpeg / ffprobe / yt-dlp 可用性；
-  3. 视频解析与代理：Cobalt 连通性、国外下载代理连通性；
-  4. 双向量服务：文本向量服务 / 图文 CLIP 服务连通性；
-  5. AI 大模型与额度：通过轻量 /models 或状态检查验证连通性与 Key 有效性（不白烧 Token），捕获 401/402/429 额度/限流异常；
-  6. 语音转写（ASR）与额度：检查 Groq / 硅基流动等接口连通性、代理与 Key 权限；
-  7. 任务队列与 MCP：检查待处理队列积压、失败任务数与近期 MCP 报错。
-"""
+"""全自动链路监控（v3.7）：后台定时巡检 + TikHub 费用统计与可调月度熔断。"""
 from __future__ import annotations
 
 import json
@@ -22,6 +12,7 @@ from typing import Any
 from . import db
 from .config import get_data_dir, get_library_dir
 from .settings import load_settings, save_settings
+from .tikhub_meter import get_stats as get_tikhub_stats, meter_cfg, update_meter_cfg
 
 _LOCK = threading.Lock()
 _STARTED = False
@@ -35,10 +26,12 @@ def _now() -> str:
 
 def monitor_cfg() -> dict[str, Any]:
     st = dict(load_settings().get("monitor") or {})
+    mc = meter_cfg()
     return {
         "enabled": bool(st.get("enabled", True)),
         "interval_minutes": max(1, min(int(st.get("interval_minutes") or 15), 1440)),
         "disk_warn_mb": max(100, min(int(st.get("disk_warn_mb") or 1024), 102400)),
+        **mc,
     }
 
 
@@ -57,7 +50,8 @@ def update_monitor_cfg(patch: dict[str, Any]) -> dict[str, Any]:
         except Exception:
             pass
     save_settings({"monitor": cur})
-    return cur
+    update_meter_cfg(patch)
+    return monitor_cfg()
 
 
 def _events_path() -> Path:
@@ -96,14 +90,7 @@ def recent_events(limit: int = 30) -> list[dict]:
 
 
 def _item(key: str, name: str, status: str, detail: str, latency_ms: int = 0, advice: str = "") -> dict[str, Any]:
-    return {
-        "key": key,
-        "name": name,
-        "status": status,  # ok | warn | error | skipped
-        "detail": detail,
-        "latency_ms": latency_ms,
-        "advice": advice,
-    }
+    return {"key": key, "name": name, "status": status, "detail": detail, "latency_ms": latency_ms, "advice": advice}
 
 
 def _check_disk_and_db(cfg: dict) -> dict[str, Any]:
@@ -122,9 +109,9 @@ def _check_disk_and_db(cfg: dict) -> dict[str, Any]:
         count = db.count_items()
         ms = int((time.monotonic() - t0) * 1000)
         if free_mb < 200:
-            return _item("disk", "磁盘与数据库", "error", f"剩余空间仅 {free_mb} MB（总 {total_gb} GB），随时可能写入失败", ms, "立即清理 NAS 磁盘或切换数据目录")
+            return _item("disk", "磁盘与数据库", "error", f"剩余空间仅 {free_mb} MB（总 {total_gb} GB）", ms, "立即清理 NAS 磁盘或切换数据目录")
         if free_mb < cfg["disk_warn_mb"]:
-            return _item("disk", "磁盘与数据库", "warn", f"读写正常，数据库 {count} 条；剩余空间 {free_mb} MB（低于预警线 {cfg['disk_warn_mb']} MB）", ms, "建议清理磁盘空间")
+            return _item("disk", "磁盘与数据库", "warn", f"读写正常，数据库 {count} 条；剩余 {free_mb} MB（低于预警线 {cfg['disk_warn_mb']} MB）", ms, "建议清理磁盘空间")
         return _item("disk", "磁盘与数据库", "ok", f"读写正常，剩余 {round(free_mb / 1024, 1)} GB / {total_gb} GB，数据库 {count} 条", ms)
     except Exception as e:
         return _item("disk", "磁盘与数据库", "error", f"磁盘或数据库无法访问：{type(e).__name__}: {str(e)[:140]}", int((time.monotonic() - t0) * 1000), "检查 NAS 挂载目录、SMB/NFS 连接或目录权限")
@@ -138,52 +125,59 @@ def _check_bins() -> dict[str, Any]:
     if ff and yt:
         return _item("bins", "核心工具（ffmpeg / yt-dlp）", "ok", "ffmpeg 与 yt-dlp 均已就绪")
     if not ff:
-        return _item("bins", "核心工具（ffmpeg / yt-dlp）", "error", f"缺少 ffmpeg（yt-dlp：{'就绪' if yt else '缺失'}）", advice="视频无法抽帧，请安装 ffmpeg 或放到程序目录")
-    return _item("bins", "核心工具（ffmpeg / yt-dlp）", "warn", "ffmpeg 就绪，未检测到 yt-dlp", advice="X/B站/YouTube 解析需要 yt-dlp")
+        return _item("bins", "核心工具（ffmpeg / yt-dlp）", "error", f"缺少 ffmpeg（yt-dlp：{'就绪' if yt else '缺失'}）", advice="请安装 ffmpeg 或放到程序目录")
+    return _item("bins", "核心工具（ffmpeg / yt-dlp）", "warn", "ffmpeg 就绪，未检测到 yt-dlp", advice="X/B站/YouTube 备用解析需要 yt-dlp")
 
 
 def _check_resolver() -> dict[str, Any]:
     from .resolver import get_resolver_status, test_resolver_connection
     st = get_resolver_status()
     if not st.get("cobalt_configured") and not st.get("download_proxy_configured"):
-        return _item("resolver", "视频解析与下载代理", "skipped", "未配置 Cobalt 与下载代理（走直连 / 内置解析 / yt-dlp）")
+        return _item("resolver", "Cobalt 与下载代理", "skipped", "未配置 Cobalt 与下载代理（走内置解析 / TikHub / yt-dlp）")
     t0 = time.monotonic()
     res = test_resolver_connection()
     ms = int((time.monotonic() - t0) * 1000)
-    parts = []
-    if res.get("cobalt"):
-        parts.append(res["cobalt"].get("message", ""))
-    if res.get("proxy"):
-        parts.append(res["proxy"].get("message", ""))
+    parts = [res[k].get("message", "") for k in ("cobalt", "proxy") if res.get(k)]
     detail = " ｜ ".join(p for p in parts if p) or res.get("error", "")
-    if res.get("ok"):
-        return _item("resolver", "视频解析与下载代理", "ok", detail, ms)
-    return _item("resolver", "视频解析与下载代理", "error", detail, ms, "检查 Cobalt 容器或代理服务是否在线")
+    return _item("resolver", "Cobalt 与下载代理", "ok" if res.get("ok") else "error", detail, ms, "" if res.get("ok") else "检查 Cobalt 容器或代理服务是否在线")
+
+
+def _check_tikhub() -> dict[str, Any]:
+    from .resolver import get_resolver_status
+    st = get_resolver_status()
+    tk = get_tikhub_stats()
+    budget_txt = f"¥{tk['budget_rmb']:.2f}" if tk["budget_rmb"] > 0 else "不限"
+    detail = (
+        f"今日 {tk['today_tikhub_calls']} 次（¥{tk['today_tikhub_rmb']:.2f}）｜ "
+        f"本月 {tk['month_tikhub_calls']} 次（¥{tk['month_tikhub_rmb']:.2f} / {budget_txt}）｜ "
+        f"免费轮转省钱命中 {tk['month_free_hits']} 次（{tk['free_ratio_pct']}%）"
+    )
+    if not st.get("tikhub_configured"):
+        return _item("tikhub", "TikHub 多平台解析与预算", "skipped", "未配置 TikHub API Key（当前仅走免费引擎）")
+    if tk["tripped"]:
+        return _item("tikhub", "TikHub 多平台解析与预算", "error", f"已触发月度熔断！{detail}", advice="如需继续使用，请在上方调高月度预算上限或设为 0")
+    if tk["warning"]:
+        return _item("tikhub", "TikHub 多平台解析与预算", "warn", f"接近预算上限（{tk['usage_pct']}%）：{detail}", advice="留意本月用量或适当调整预算上限")
+    return _item("tikhub", "TikHub 多平台解析与预算", "ok", detail)
 
 
 def _check_ai_llm(deep: bool = False) -> dict[str, Any]:
     from .ai import fetch_ai_models, get_ai_status, test_ai_connection
     st = get_ai_status()
     if not st.get("configured"):
-        return _item("ai", "AI 检索大模型与额度", "skipped", "未配置 AI 模型（当前走本地关键词 + 向量检索）")
+        return _item("ai", "AI 检索大模型与额度", "skipped", "未配置 AI 模型（走本地关键词 + 向量检索）")
     t0 = time.monotonic()
-    # 定时巡检默认用拉取模型列表做轻量鉴权探测（不消耗对话 Token）；手动深度巡检可测真实回复
     res = test_ai_connection() if deep else fetch_ai_models()
     ms = int((time.monotonic() - t0) * 1000)
     if res.get("ok"):
-        msg = f"{st.get('active_label', '')} ({st.get('active_model', '')}) 正常"
-        if deep and res.get("reply"):
-            msg += f" · 回复正常"
-        return _item("ai", "AI 检索大模型与额度", "ok", msg, ms)
+        return _item("ai", "AI 检索大模型与额度", "ok", f"{st.get('active_label', '')} ({st.get('active_model', '')}) 正常", ms)
     err = str(res.get("error") or "连接失败")
     low = err.lower()
     if any(k in low for k in ("402", "insufficient", "quota", "balance", "额度", "余额")):
-        return _item("ai", "AI 检索大模型与额度", "error", f"API 额度不足或欠费：{err[:140]}", ms, "请前往模型厂商控制台充值或更换 API Key")
+        return _item("ai", "AI 检索大模型与额度", "error", f"API 额度不足或欠费：{err[:140]}", ms, "前往模型厂商控制台充值或更换 API Key")
     if any(k in low for k in ("429", "rate limit", "too many")):
-        return _item("ai", "AI 检索大模型与额度", "warn", f"触发限流（429）：{err[:140]}", ms, "稍后重试或升级并发配额")
-    if any(k in low for k in ("401", "403", "invalid", "unauthorized")):
-        return _item("ai", "AI 检索大模型与额度", "error", f"API Key 无效或无权限：{err[:140]}", ms, "在「设置 → AI 检索与拆解智能体」核对 API Key")
-    return _item("ai", "AI 检索大模型与额度", "error", err[:160], ms, "检查网络、代理或 Base URL 配置")
+        return _item("ai", "AI 检索大模型与额度", "warn", f"触发限流（429）：{err[:140]}", ms, "稍后重试")
+    return _item("ai", "AI 检索大模型与额度", "error", err[:160], ms, "检查 API Key、代理或 Base URL")
 
 
 def _check_asr(deep: bool = False) -> dict[str, Any]:
@@ -199,11 +193,7 @@ def _check_asr(deep: bool = False) -> dict[str, Any]:
     ms = int((time.monotonic() - t0) * 1000)
     if res.get("ok"):
         return _item("asr", "语音转写（ASR）与额度", "ok", res.get("message") or res.get("note") or f"{c.get('platform') or 'ASR'} 接口正常", ms)
-    err = str(res.get("error") or "连接失败")
-    low = err.lower()
-    if any(k in low for k in ("402", "quota", "balance", "limit", "429")):
-        return _item("asr", "语音转写（ASR）与额度", "error", f"额度耗尽或限流：{err[:140]}", ms, "检查 Groq/硅基流动免费额度或切换平台")
-    return _item("asr", "语音转写（ASR）与额度", "error", err[:160], ms, "检查 API Key、接口地址或自定义代理")
+    return _item("asr", "语音转写（ASR）与额度", "error", str(res.get("error") or "连接失败")[:160], ms, "检查 API Key、接口地址或自定义代理")
 
 
 def _check_vector() -> dict[str, Any]:
@@ -221,32 +211,30 @@ def _check_vector() -> dict[str, Any]:
     if res.get("clip"):
         parts.append("图文CLIP正常" if res["clip"].get("ok") else f"图文CLIP异常({res['clip'].get('error') or res['clip'].get('health_error')})")
     detail = " ｜ ".join(parts)
-    if res.get("ok"):
-        return _item("vector", "双向量服务（文本 / 图文 CLIP）", "ok", detail, ms)
-    return _item("vector", "双向量服务（文本 / 图文 CLIP）", "error", detail, ms, "检查局域网向量容器是否运行或网段路由是否可达")
+    return _item("vector", "双向量服务（文本 / 图文 CLIP）", "ok" if res.get("ok") else "error", detail, ms, "" if res.get("ok") else "检查局域网向量容器或网段路由")
 
 
 def _check_queue_and_mcp() -> dict[str, Any]:
     from .ingest import list_pending
-    from . import mcp_audit
+    from . import mcp_audit, proposals
     pending = list_pending(200)
     failed = [x for x in pending if x.get("analysis_status") == "failed"]
     mcp = mcp_audit.get_mcp_status(limit=20)
-    err_calls = int(mcp.get("error_calls") or 0)
-    detail = f"待处理队列 {len(pending)} 条（失败 {len(failed)} 条）｜ MCP 在线 {mcp.get('active_agents', 0)} 个，累计报错 {err_calls} 次"
+    orders_open = proposals.pending_count()
+    detail = f"待拆解队列 {len(pending)} 条（失败 {len(failed)}）｜ 未完结客户订单 {orders_open} 单 ｜ MCP 在线 {mcp.get('active_agents', 0)} 个"
     if failed:
-        return _item("queue", "任务队列与 MCP 通道", "warn", detail, advice="在「🧩 待处理」查看失败原因并重新排队")
-    return _item("queue", "任务队列与 MCP 通道", "ok", detail)
+        return _item("queue", "任务队列、订单与 MCP", "warn", detail, advice="在「🧩 待处理」查看失败原因并重新排队")
+    return _item("queue", "任务队列、订单与 MCP", "ok", detail)
 
 
 def run_check(deep: bool = False) -> dict[str, Any]:
-    """执行一次全链路巡检并缓存结果，异常项自动写入告警历史。"""
     cfg = monitor_cfg()
     t0 = time.monotonic()
     checks = [
         _check_disk_and_db(cfg),
         _check_bins(),
         _check_resolver(),
+        _check_tikhub(),
         _check_ai_llm(deep=deep),
         _check_asr(deep=deep),
         _check_vector(),
@@ -256,7 +244,6 @@ def run_check(deep: bool = False) -> dict[str, Any]:
     errors = [c for c in checks if c["status"] == "error"]
     warns = [c for c in checks if c["status"] == "warn"]
     overall = "error" if errors else ("warn" if warns else "ok")
-
     for c in errors:
         _append_event("error", c["name"], c["detail"])
     for c in warns:
@@ -271,6 +258,7 @@ def run_check(deep: bool = False) -> dict[str, Any]:
         "error_count": len(errors),
         "warn_count": len(warns),
         "checks": checks,
+        "tikhub_stats": get_tikhub_stats(),
         "events": recent_events(30),
         "config": cfg,
     }
@@ -283,7 +271,7 @@ def run_check(deep: bool = False) -> dict[str, Any]:
 def get_status() -> dict[str, Any]:
     with _LOCK:
         if _LAST_REPORT:
-            return {**_LAST_REPORT, "events": recent_events(30), "config": monitor_cfg()}
+            return {**_LAST_REPORT, "tikhub_stats": get_tikhub_stats(), "events": recent_events(30), "config": monitor_cfg()}
     return run_check(deep=False)
 
 
@@ -295,7 +283,7 @@ def start_background_monitor() -> None:
         _STARTED = True
 
     def _loop():
-        time.sleep(15)  # 启动后稍等 15 秒再做首次巡检，不抢启动资源
+        time.sleep(15)
         while True:
             cfg = monitor_cfg()
             if cfg["enabled"]:

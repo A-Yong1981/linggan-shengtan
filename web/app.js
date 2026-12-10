@@ -1761,3 +1761,250 @@ const _origOpenSettingsForMon = typeof openSettingsModal === 'function' ? openSe
 if(_origOpenSettingsForMon){
   window.openSettingsModal = function(){ _origOpenSettingsForMon(); loadMonitorSummary(); };
 }
+
+
+// ========== v3.7：每日热门风向（双模式）+ 创作者订单管理 + 可调 TikHub 熔断 ==========
+let cachedTrendItems = [];
+
+function openTrendsModal(){
+  const m = document.getElementById('trendsModal');
+  if(m){ m.style.display = 'block'; loadCachedTrends(); }
+}
+function closeTrendsModal(){
+  const m = document.getElementById('trendsModal');
+  if(m) m.style.display = 'none';
+}
+function renderTrendsGrid(itemsArr, updatedAt, note){
+  cachedTrendItems = itemsArr || [];
+  const up = document.getElementById('trendsUpdated');
+  if(up) up.textContent = updatedAt ? (`每日缓存更新于 ${updatedAt}` + (note ? ` · ${note}` : '')) : (note || '');
+  const box = document.getElementById('trendsGrid');
+  if(!box) return;
+  const creator = isCreatorView();
+  box.innerHTML = cachedTrendItems.map((it, idx)=>{
+    const cover = it.is_local_cover ? fileUrl(it.cover) : (it.cover || '');
+    const src = safeUrl(it.source_url);
+    const inCart = selectedCart.has(it.id);
+    return `<div class="card" style="cursor:default">
+      ${cover ? `<img src="${escHtml(cover)}" loading="lazy" style="height:165px" onerror="this.style.display='none'">` : ''}
+      <span class="media-badge">🔥 ${escHtml(it.hot_value || ('TOP '+(idx+1)))}</span>
+      <div class="body">
+        <h3 style="font-size:14px;margin:0 0 6px">${escHtml(it.title || '热门参考')}</h3>
+        <div style="margin-bottom:6px">
+          <span class="tag">${escHtml(it.platform || '')}</span>
+          <span class="tag">${escHtml(it.category || '')}</span>
+          ${it.author ? `<span class="muted">@${escHtml(it.author)}</span>` : ''}
+        </div>
+        <div class="card-footer-actions">
+          ${src ? `<a href="${escHtml(src)}" target="_blank" rel="noopener noreferrer">▶ 看原片</a>
+          <button type="button" data-url="${escHtml(src)}" onclick="openQrModal(event, this.dataset.url)">📱 扫码</button>` : '<span class="muted">本库案例</span>'}
+          ${creator && src ? `<button type="button" onclick="dropTrendToQueue(${idx})">➕ 入待处理</button>` : ''}
+        </div>
+      </div>
+      <button type="button" class="cart-btn ${inCart?'selected':''}" data-id="${escHtml(it.id)}" onclick="toggleTrendCart(event, ${idx})">${inCart?'✓ 已加入意向单':'+ 加入意向单'}</button>
+    </div>`;
+  }).join('') || '<p class="empty">暂无热门数据</p>';
+}
+async function loadCachedTrends(){
+  const box = document.getElementById('trendsGrid');
+  if(box) box.innerHTML = '<p class="muted" style="padding:16px">正在加载每日热门缓存…</p>';
+  try{
+    const d = await (await fetch('/api/trends')).json();
+    if(d.ok) renderTrendsGrid(d.items || [], d.updated_at, d.note);
+  }catch(e){ if(box) box.innerHTML = '<p class="warn">加载失败</p>'; }
+}
+async function refreshDailyTrends(){
+  const msg = document.getElementById('trMsg');
+  const plat = document.getElementById('trPlatform')?.value || 'douyin';
+  if(msg){ msg.style.color='#2563eb'; msg.textContent='正在拉取最新榜单…'; }
+  const d = await (await fetch('/api/trends/refresh', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({platform:plat})})).json();
+  if(d.ok){
+    renderTrendsGrid(d.items || [], d.updated_at, d.note);
+    if(msg){ msg.style.color='#16a34a'; msg.textContent=d.note || '已更新'; }
+  }else{
+    if(msg){ msg.style.color='#dc2626'; msg.textContent=d.error || '刷新失败'; }
+  }
+}
+async function searchCreatorTrends(){
+  const kw = (document.getElementById('trKeyword')?.value || '').trim();
+  const plat = document.getElementById('trPlatform')?.value || 'douyin';
+  const msg = document.getElementById('trMsg');
+  if(!kw){ alert('请先输入关键词'); return; }
+  if(msg){ msg.style.color='#2563eb'; msg.textContent='正在实时拉取…'; }
+  const d = await (await fetch('/api/trends/search', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({keyword:kw, platform:plat})})).json();
+  if(d.ok){
+    renderTrendsGrid(d.items || [], d.updated_at, d.note);
+    if(msg){ msg.style.color='#16a34a'; msg.textContent=d.note || '拉取完成'; }
+  }else{
+    if(msg){ msg.style.color='#dc2626'; msg.textContent=d.error || '拉取失败'; }
+  }
+}
+function toggleTrendCart(ev, idx){
+  if(ev) ev.stopPropagation();
+  const it = cachedTrendItems[idx]; if(!it) return;
+  if(selectedCart.has(it.id)){ selectedCart.delete(it.id); }
+  else{
+    selectedCart.set(it.id, {
+      title: it.title || '热门参考',
+      preview: it.is_local_cover ? it.cover : '',
+      media_type: 'video',
+      requirement: '',
+      files: '',
+      source_url: it.source_url || '',
+    });
+  }
+  updateCartUI();
+  renderTrendsGrid(cachedTrendItems, document.getElementById('trendsUpdated')?.textContent || '', '');
+}
+async function dropTrendToQueue(idx){
+  const it = cachedTrendItems[idx]; if(!it || !it.source_url) return;
+  const r = await fetch('/api/items', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({url: it.source_url, title: it.title || '', note: '来自每日热门风向'})});
+  const d = await r.json();
+  if(d.ok){ alert(`已加入待处理队列（编号 ${d.id}）`); loadQueue(); }
+  else alert('入队失败：' + (d.error || r.status));
+}
+
+async function submitProposal(){
+  const payload = {
+    shop_name: document.getElementById('pShop').value.trim(),
+    industry: document.getElementById('pIndustry').value,
+    platform: document.getElementById('pPlatform').value,
+    contact: (document.getElementById('pContact')?.value || '').trim(),
+    selling_points: document.getElementById('pSelling').value.trim(),
+    items: Array.from(selectedCart.entries()).map(([id, v])=>({
+      item_id: id, requirement: v.requirement, files: v.files,
+      source_url: v.source_url || '', title: v.title || ''
+    }))
+  };
+  const btn = document.getElementById('propSubmit'); if(btn){ btn.disabled = true; btn.textContent = '生成中…'; }
+  try{
+    const r = await fetch('/api/proposals', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)});
+    const d = await r.json();
+    if(!d.ok){ alert('提交失败：' + (d.error || r.status)); return; }
+    renderProposal(d.proposal);
+    if(isCreatorView()){ loadOrdersBadge(); loadQueue(); }
+  }finally{ if(btn){ btn.disabled = false; btn.textContent = '✨ 提交意向单，生成确认单'; } }
+}
+
+let orderStatusFilter = 'active';
+const ORD_STATUS_MAP = {
+  new: ['新提交', '#dc2626', '#fee2e2'],
+  confirmed: ['已确认', '#2563eb', '#dbeafe'],
+  in_progress: ['制作中', '#d97706', '#fef3c7'],
+  delivered: ['已交付', '#0d9488', '#ccfbf1'],
+  closed: ['已完结', '#16a34a', '#dcfce7'],
+};
+function updateOrdersBadge(n){
+  const el = document.getElementById('ordersCount');
+  if(el) el.textContent = n || 0;
+}
+async function loadOrdersBadge(){
+  if(!isCreatorView()) return;
+  try{
+    const d = await (await fetch('/api/proposals?limit=1')).json();
+    if(d.ok) updateOrdersBadge(d.pending_orders || 0);
+  }catch(_){}
+}
+function openOrdersModal(){
+  const m = document.getElementById('ordersModal');
+  if(m){ m.style.display = 'block'; loadOrders(); }
+}
+function closeOrdersModal(){
+  const m = document.getElementById('ordersModal');
+  if(m) m.style.display = 'none';
+  loadOrdersBadge();
+}
+function setOrderFilter(st){
+  orderStatusFilter = st;
+  document.getElementById('ordTabActive')?.classList.toggle('on', st==='active');
+  document.getElementById('ordTabClosed')?.classList.toggle('on', st==='closed');
+  document.getElementById('ordTabAll')?.classList.toggle('on', st==='');
+  loadOrders();
+}
+async function loadOrders(){
+  const box = document.getElementById('ordersList');
+  if(!box) return;
+  const q = (document.getElementById('ordQ')?.value || '').trim();
+  const p = new URLSearchParams({limit: 100, status: orderStatusFilter, q});
+  const d = await (await fetch('/api/proposals?' + p)).json();
+  if(!d.ok){ box.innerHTML = '<p class="warn">读取订单失败</p>'; return; }
+  updateOrdersBadge(d.pending_orders || 0);
+  const rows = d.proposals || [];
+  const sum = document.getElementById('ordersSummary');
+  if(sum) sum.textContent = `当前筛选共 ${rows.length} 单 · 未完结 ${d.pending_orders || 0} 单`;
+  box.innerHTML = rows.map(rec=>{
+    const c = rec.client || {};
+    const st = rec.status || 'new';
+    const [lbl, fg, bg] = ORD_STATUS_MAP[st] || ORD_STATUS_MAP.new;
+    const titles = (rec.item_titles || []).filter(Boolean).join('、') || '通用推广方向';
+    return `<div style="border:1px solid #e2e8f0;border-radius:12px;padding:12px;margin-bottom:10px;background:#fff">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <div>
+          <b style="font-size:15px">${escHtml(c.shop_name || '未命名客户')}</b>
+          <span class="tag">${escHtml(c.industry || '通用')}</span>
+          <span class="tag">${escHtml(c.platform || '')}</span>
+          <span class="muted">单号：${escHtml(rec.id)} · ${escHtml(rec.created_at || '')}</span>
+        </div>
+        <span style="padding:3px 10px;border-radius:999px;font-size:12px;font-weight:700;color:${fg};background:${bg}">${lbl}</span>
+      </div>
+      <div class="muted" style="margin:6px 0">
+        联系方式：${escHtml(c.contact || '未留')} ｜ 卖点：${escHtml(c.selling_points || '—')}<br>
+        意向案例：${escHtml(titles)}
+        ${rec.closed_at ? `<br>完结时间：${escHtml(rec.closed_at)}` : ''}
+      </div>
+      <div class="set-row" style="margin:6px 0 0">
+        <button type="button" class="set-btn primary" onclick="viewOrderDetail('${escHtml(rec.id)}')">📄 查看确认单 & 执行包</button>
+        ${st!=='in_progress' && st!=='closed' ? `<button type="button" class="set-btn" onclick="changeOrderStatus('${escHtml(rec.id)}','in_progress')">🛠️ 接单制作</button>` : ''}
+        ${st!=='closed' ? `<button type="button" class="set-btn" style="background:#dcfce7;color:#166534;border-color:#bbf7d0" onclick="changeOrderStatus('${escHtml(rec.id)}','closed')">✅ 完结订单</button>` : `<button type="button" class="set-btn" onclick="changeOrderStatus('${escHtml(rec.id)}','in_progress')">↩ 重新打开</button>`}
+      </div>
+    </div>`;
+  }).join('') || '<p class="empty">当前筛选下没有订单记录</p>';
+}
+async function viewOrderDetail(pid){
+  closeOrdersModal();
+  const d = await (await fetch('/api/proposals/' + encodeURIComponent(pid))).json();
+  if(d.ok){
+    document.getElementById('propModal').style.display = 'block';
+    renderProposal(d.proposal);
+  }
+}
+async function changeOrderStatus(pid, status){
+  if(status==='closed' && !confirm('确定将此客户订单标记为「已完结」吗？')) return;
+  const r = await fetch('/api/proposals/' + encodeURIComponent(pid) + '/status', {
+    method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({status})
+  });
+  const d = await r.json();
+  if(d.ok){ loadOrders(); }
+}
+
+const _origRenderMonV37 = typeof renderMonitorReport === 'function' ? renderMonitorReport : null;
+if(_origRenderMonV37){
+  window.renderMonitorReport = function(d){
+    _origRenderMonV37(d);
+    const cfg = d.config || {};
+    const bEl = document.getElementById('monTikhubBudget');
+    if(bEl) bEl.value = (cfg.tikhub_budget_rmb !== undefined && cfg.tikhub_budget_rmb !== null) ? cfg.tikhub_budget_rmb : 20;
+  };
+}
+const _origSaveMonV37 = typeof saveMonitorConfig === 'function' ? saveMonitorConfig : null;
+if(_origSaveMonV37){
+  window.saveMonitorConfig = async function(){
+    const m = document.getElementById('monCfgMsg');
+    const body = {
+      enabled: document.getElementById('monEnabled')?.checked !== false,
+      interval_minutes: Number(document.getElementById('monInterval')?.value || 15),
+      disk_warn_mb: Number(document.getElementById('monDiskWarn')?.value || 1024),
+      tikhub_budget_rmb: Number(document.getElementById('monTikhubBudget')?.value ?? 20),
+    };
+    const d = await (await fetch('/api/monitor/config', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)})).json();
+    if(m){ m.style.color = d.ok ? '#16a34a' : '#dc2626'; m.textContent = d.ok ? '已保存（含 TikHub 预算上限）' : '保存失败'; }
+  };
+}
+
+const _origLoadQueueV37 = typeof loadQueue === 'function' ? loadQueue : null;
+if(_origLoadQueueV37){
+  window.loadQueue = async function(){
+    await _origLoadQueueV37();
+    loadOrdersBadge();
+  };
+}

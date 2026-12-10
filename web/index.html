@@ -35,6 +35,7 @@
     <button id="tabImage" class="on" onclick="setMedia('image')">🖼️ 图片</button>
     <button id="tabVideo" onclick="setMedia('video')">🎬 视频</button>
     <button id="tabAll" onclick="setMedia('')">全部</button>
+    <button type="button" onclick="openTrendsModal()" style="border-color:#f97316;color:#ea580c">🔥 每日热门</button>
   </div>
   <div class="search">
     <input id="q" placeholder="搜标题、提示词、关键词、标签、作者…" onkeydown="if(event.key==='Enter')load()">
@@ -42,7 +43,8 @@
   </div>
   <div class="creator-actions creator-only">
     <button class="btn-header-add" onclick="openAddModal()">➕ 丢个灵感</button>
-      <button class="btn-header-settings" onclick="openQueueModal()" title="交给 MCP 智能体处理的灵感">🧩 待处理 <span class="badge" id="queueCount">0</span></button>
+      <button class="btn-header-settings" onclick="openOrdersModal()" title="查看客户提交的推广意向单、完结与检索历史订单">📋 客户订单 <span class="badge" id="ordersCount">0</span></button>
+    <button class="btn-header-settings" onclick="openQueueModal()" title="交给 MCP 智能体处理的灵感">🧩 待处理 <span class="badge" id="queueCount">0</span></button>
     <button class="btn-header-settings" onclick="openSettingsModal()">⚙️ 设置</button>
     <button class="btn-header-settings" onclick="lockCreatorMode()" title="锁定工作台并切回客户展厅">🔒 锁定</button>
   </div>
@@ -313,6 +315,7 @@
       <label><input type="checkbox" id="monEnabled"> 开启后台定时自动巡检</label>
       <label>巡检间隔（分钟）<input id="monInterval" type="number" min="1" max="1440" class="set-input" style="width:76px"></label>
       <label>磁盘预警线（MB）<input id="monDiskWarn" type="number" min="100" max="102400" class="set-input" style="width:92px"></label>
+      <label>TikHub月预算(¥,0不限)<input id="monTikhubBudget" type="number" min="0" step="1" class="set-input" style="width:78px"></label>
       <button type="button" class="set-btn" onclick="saveMonitorConfig()">保存监控配置</button>
       <span id="monCfgMsg" class="muted"></span>
     </div>
@@ -321,6 +324,58 @@
       <summary style="cursor:pointer;font-size:13px;font-weight:700;color:#334155">📜 最近异常告警记录</summary>
       <div id="monEvents" style="max-height:180px;overflow:auto;margin-top:6px;font-size:12px;border:1px solid #e2e8f0;border-radius:8px;padding:8px;background:#fff"></div>
     </details>
+  </div>
+</div>
+
+
+<!-- 每日热门风向弹窗（v3.7：客户只读每日缓存，创作者解锁刷新与自定义搜索） -->
+<div id="trendsModal" class="prop-modal" onclick="if(event.target===this)closeTrendsModal()">
+  <div class="prop-box log-box" style="max-width:1100px">
+    <div class="modal-head">
+      <h2>🔥 每日热门风向 <small id="trendsUpdated" class="muted" style="font-weight:500;font-size:12px"></small></h2>
+      <button type="button" class="btn-ghost" onclick="closeTrendsModal()">关闭 ✕</button>
+    </div>
+    <p class="muted" style="margin:0 0 8px">客户可浏览每日精选热门风向并直接「+ 加入意向单」；提交意向单后，勾选的热门参考会自动进入制作队列。</p>
+    <div class="creator-only" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;margin-bottom:10px">
+      <div class="set-row" style="margin:0 0 6px">
+        <span style="font-weight:700;font-size:12.5px">🛠️ 创作者专属拉取：</span>
+        <select id="trPlatform" class="set-input" style="width:auto;min-width:130px">
+          <option value="douyin">抖音热门</option>
+          <option value="xiaohongshu">小红书热门</option>
+          <option value="bilibili">B站热门</option>
+          <option value="tiktok">TikTok 热门</option>
+        </select>
+        <button type="button" class="set-btn primary" onclick="refreshDailyTrends()">🔄 立即刷新每日榜单（约 $0.001）</button>
+      </div>
+      <div class="set-row" style="margin:0">
+        <input id="trKeyword" class="set-input" style="flex:1;min-width:220px" placeholder="创作者自定义关键词实时拉取（如：水果店团购、火锅探店，约 $0.01/次）" onkeydown="if(event.key==='Enter')searchCreatorTrends()">
+        <button type="button" class="set-btn" onclick="searchCreatorTrends()">🔍 自定义拉取</button>
+        <span id="trMsg" class="muted"></span>
+      </div>
+    </div>
+    <div id="trendsGrid" class="log-scroll" style="padding:12px;display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:14px;background:#f8fafc"></div>
+  </div>
+</div>
+
+<!-- 创作者专用：客户订单管理面板（v3.7：查看意向单、一键完结、历史订单检索） -->
+<div id="ordersModal" class="prop-modal creator-only" onclick="if(event.target===this)closeOrdersModal()">
+  <div class="prop-box log-box" style="max-width:1040px">
+    <div class="modal-head">
+      <h2>📋 客户意向单与历史订单管理</h2>
+      <button type="button" class="btn-ghost" onclick="closeOrdersModal()">关闭 ✕</button>
+    </div>
+    <div class="log-tabs">
+      <button type="button" id="ordTabActive" class="on" onclick="setOrderFilter('active')">待处理 / 制作中</button>
+      <button type="button" id="ordTabClosed" onclick="setOrderFilter('closed')">已完结订单</button>
+      <button type="button" id="ordTabAll" onclick="setOrderFilter('')">全部历史订单</button>
+      <span class="log-filters">
+        <input id="ordQ" placeholder="搜店铺名 / 联系方式 / 行业 / 案例 / 单号" style="min-width:230px" onkeydown="if(event.key==='Enter')loadOrders()">
+        <button type="button" class="btn-ghost sm" onclick="loadOrders()">搜索</button>
+        <button type="button" class="btn-ghost sm" onclick="loadOrders()">刷新</button>
+      </span>
+    </div>
+    <div id="ordersList" class="log-scroll" style="padding:10px"></div>
+    <div class="log-foot"><span id="ordersSummary" class="muted"></span></div>
   </div>
 </div>
 
