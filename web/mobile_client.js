@@ -1,25 +1,22 @@
-// 灵感圣坛 v3.8.1：默认全部展示 + 书签式工作台设置 + 手机竖屏预览 + 微信客户审核与分级权限
+// ???? v3.8.2????? + ???????? + ???????????? + ??????
 (function () {
   const LS_TOKEN = 'lg_client_token';
   const LS_PORTRAIT = 'lg_mobile_portrait';
 
   function isCreatorMode() {
-    const btn = document.querySelector('.btn-header-settings');
-    if (!btn) return false;
-    const style = window.getComputedStyle(btn);
-    return style.display !== 'none' && style.visibility !== 'hidden';
+    // ???????.creator-only?????????????????
+    const el = document.querySelector('.creator-only');
+    if (!el) return false;
+    return window.getComputedStyle(el).display !== 'none';
   }
 
-  // ---------------------------------------------------------
-  // 1. 强制把「全部」按钮排在最前并设为默认高亮
-  // ---------------------------------------------------------
+  // 1. ????????????????
   function enforceDefaultAll() {
     const tabAll = document.getElementById('tabAll');
     const tabImg = document.getElementById('tabImage');
     const tabVid = document.getElementById('tabVideo');
     if (tabAll && tabImg && tabAll.parentElement === tabImg.parentElement) {
-      if (tabAll !== tabAll.parentElement.firstElementChild) {
-        // 移到 tabImage 前面，确保顺序为：全部 -> 图片 -> 视频
+      if (tabAll.previousElementSibling === tabVid || tabAll.previousElementSibling === tabImg) {
         tabAll.parentElement.insertBefore(tabAll, tabImg);
       }
     }
@@ -33,49 +30,111 @@
     }
   }
 
-  // ---------------------------------------------------------
-  // 2. 工作台设置：文件夹书签式标签页 + 单模块全页展示
-  // ---------------------------------------------------------
+  // 2. ??????????? ??????????????????????
+  function syncPortraitButton() {
+    let btn = document.getElementById('btnMobilePortrait');
+    if (!btn) {
+      // ??????????????????????????
+      const topBtns = Array.from(document.querySelectorAll('header button, .topbar button, button'));
+      const hallBtn = topBtns.find(b => (b.textContent || '').includes('??????'));
+      const workBtn = topBtns.find(b => (b.textContent || '').includes('??????'));
+      const anchor = workBtn || hallBtn;
+      if (!anchor || !anchor.parentElement) return;
+
+      btn = document.createElement('button');
+      btn.id = 'btnMobilePortrait';
+      btn.type = 'button';
+      btn.className = 'mobile-toggle-btn';
+      btn.textContent = '?? ??';
+      btn.title = '??????????';
+      btn.onclick = () => {
+        const on = document.body.classList.toggle('mobile-portrait-preview');
+        btn.classList.toggle('active', on);
+        localStorage.setItem(LS_PORTRAIT, on ? '1' : '0');
+      };
+      // ????????????????????????
+      if (workBtn && workBtn.nextSibling) {
+        anchor.parentElement.insertBefore(btn, workBtn.nextSibling);
+      } else {
+        anchor.parentElement.appendChild(btn);
+      }
+    }
+
+    const creator = isCreatorMode();
+    if (creator) {
+      // ????????????????????????????????
+      btn.style.display = 'none';
+      document.body.classList.remove('mobile-portrait-preview');
+    } else {
+      // ??????????????????
+      btn.style.display = 'inline-flex';
+      if (localStorage.getItem(LS_PORTRAIT) === '1') {
+        document.body.classList.add('mobile-portrait-preview');
+        btn.classList.add('active');
+      }
+    }
+  }
+
+  // 3. ??????????????????????? div????????????
   function buildSettingsBookmarkTabs() {
     const modal = document.getElementById('settingsModal');
     if (!modal || modal.dataset.bmApplied === '1') return;
+    const box = modal.firstElementChild;
+    if (!box) return;
 
-    const h3s = Array.from(modal.querySelectorAll('h3'));
-    if (h3s.length < 2) return;
+    const allH3 = Array.from(box.querySelectorAll('h3'));
+    if (allH3.length < 2) return;
 
-    const firstH3 = h3s[0];
-    const container = firstH3.parentElement;
-    const children = Array.from(container.children);
-    const firstIdx = children.indexOf(firstH3);
-    if (firstIdx < 0) return;
-
-    if (firstIdx > 0) {
-      children[0].classList.add('bm-modal-header');
-    }
+    // ????????????????????? ??????????
+    const headerRow = box.firstElementChild;
+    if (headerRow) headerRow.classList.add('bm-modal-header');
 
     const tabsBar = document.createElement('div');
     tabsBar.className = 'bm-tabs-bar';
     const pagePanel = document.createElement('div');
     pagePanel.className = 'bm-page-panel';
 
-    container.insertBefore(tabsBar, firstH3);
-    container.insertBefore(pagePanel, firstH3);
-
+    // ??? h3 ??????????????? .bm-section
     const sections = [];
-    let curSec = null;
-    for (let i = firstIdx; i < children.length; i++) {
-      const el = children[i];
-      if (el === tabsBar || el === pagePanel) continue;
-      if (el.tagName === 'H3') {
-        curSec = document.createElement('div');
-        curSec.className = 'bm-section';
-        pagePanel.appendChild(curSec);
-        sections.push({ h3: el, sec: curSec });
+    allH3.forEach(h3 => {
+      let block = null;
+      // ?? h3 ???????????????????? 1 ? h3??? box ???
+      let cur = h3.parentElement;
+      while (cur && cur !== box) {
+        if (cur.querySelectorAll('h3').length === 1) {
+          block = cur;
+          break;
+        }
+        cur = cur.parentElement;
       }
-      if (curSec) {
-        curSec.appendChild(el);
+
+      const sec = document.createElement('div');
+      sec.className = 'bm-section';
+      if (block) {
+        // ?????????
+        sec.appendChild(block);
+      } else {
+        // h3 ???? box ?????? h3 ??????????????? h3 ????????? sec
+        let node = h3;
+        while (node) {
+          const next = node.nextSibling;
+          if (node !== h3 && node.nodeType === 1 && (node.tagName === 'H3' || node.querySelector('h3'))) {
+            break;
+          }
+          sec.appendChild(node);
+          node = next;
+        }
       }
-    }
+      pagePanel.appendChild(sec);
+      sections.push({ h3, sec });
+    });
+
+    // ?? box ?? headerRow ?????????????????
+    Array.from(box.children).forEach(ch => {
+      if (ch !== headerRow) ch.remove();
+    });
+    box.appendChild(tabsBar);
+    box.appendChild(pagePanel);
 
     function activateTab(idx) {
       const tabs = Array.from(tabsBar.querySelectorAll('.bm-tab'));
@@ -91,8 +150,10 @@
       tab.className = 'bm-tab';
       const clone = item.h3.cloneNode(true);
       clone.querySelectorAll('span, button').forEach(n => n.remove());
-      const label = (clone.textContent || item.h3.textContent || '').trim();
-      tab.textContent = label || ('设置项 ' + (idx + 1));
+      let label = (clone.textContent || item.h3.textContent || '').trim();
+      // ????????????????????
+      label = label.replace(/?[^?]{8,}?/g, '').trim();
+      tab.textContent = label || ('??? ' + (idx + 1));
       tab.onclick = () => activateTab(idx);
       tabsBar.appendChild(tab);
     });
@@ -104,22 +165,20 @@
     modal.dataset.bmApplied = '1';
   }
 
-  // ---------------------------------------------------------
-  // 3. 创作者后台：注入「👥 微信客户审核与分级权限」书签页
-  // ---------------------------------------------------------
+  // 4. ?????????????
   async function loadAdminClients() {
     const box = document.getElementById('adminClientsList');
     if (!box) return;
-    box.innerHTML = '<div style="font-size:13px;color:#64748b">加载中…</div>';
+    box.innerHTML = '<div style="font-size:13px;color:#64748b">????</div>';
     try {
       const r = await fetch('/api/clients');
       const d = await r.json();
       const rows = d.clients || [];
       if (!rows.length) {
-        box.innerHTML = '<div style="font-size:13px;color:#64748b;padding:16px;background:#f8fafc;border-radius:10px">暂无微信客户申请记录。把客户页链接发到微信后，客户提交微信号会出现在这里。</div>';
+        box.innerHTML = '<div style="font-size:13px;color:#64748b;padding:16px;background:#f8fafc;border-radius:10px">?????????????????????????????????????</div>';
         return;
       }
-      const stMap = { pending: '⏳ 待审核', approved: '✅ 已通过', rejected: '❌ 已拒绝', disabled: '🚫 已禁用' };
+      const stMap = { pending: '? ???', approved: '? ???', rejected: '? ???', disabled: '?? ???' };
       box.innerHTML = rows.map(c => {
         const p = c.perms || {};
         return `
@@ -127,25 +186,25 @@
             <div class="client-admin-top">
               <div>
                 <b>${c.nickname || c.wechat_id}</b>
-                <span style="font-size:12px;color:#475569">（微信：${c.wechat_id}）</span>
+                <span style="font-size:12px;color:#475569">????${c.wechat_id}?</span>
                 <span style="font-size:12px;font-weight:700;margin-left:6px">${stMap[c.status] || c.status}</span>
               </div>
               <div style="display:flex;gap:6px">
-                <button type="button" class="set-btn" style="padding:4px 12px;font-size:12px;background:#16a34a;color:#fff;border:none;border-radius:6px;cursor:pointer" onclick="window.__lgReviewClient('${c.id}','approved')">通过</button>
-                <button type="button" class="set-btn" style="padding:4px 12px;font-size:12px;background:#dc2626;color:#fff;border:none;border-radius:6px;cursor:pointer" onclick="window.__lgReviewClient('${c.id}','rejected')">拒绝</button>
-                <button type="button" class="set-btn" style="padding:4px 10px;font-size:12px;border-radius:6px;cursor:pointer" onclick="window.__lgDeleteClient('${c.id}')">删除</button>
+                <button type="button" class="set-btn" style="padding:4px 12px;font-size:12px;background:#16a34a;color:#fff;border:none;border-radius:6px;cursor:pointer" onclick="window.__lgReviewClient('${c.id}','approved')">??</button>
+                <button type="button" class="set-btn" style="padding:4px 12px;font-size:12px;background:#dc2626;color:#fff;border:none;border-radius:6px;cursor:pointer" onclick="window.__lgReviewClient('${c.id}','rejected')">??</button>
+                <button type="button" class="set-btn" style="padding:4px 10px;font-size:12px;border-radius:6px;cursor:pointer" onclick="window.__lgDeleteClient('${c.id}')">??</button>
               </div>
             </div>
-            ${c.note ? `<div style="font-size:12px;color:#64748b">备注：${c.note}</div>` : ''}
+            ${c.note ? `<div style="font-size:12px;color:#64748b">???${c.note}</div>` : ''}
             <div class="client-admin-perms">
-              <label><input type="checkbox" ${p.allow_shooting ? 'checked' : ''} onchange="window.__lgTogglePerm('${c.id}','allow_shooting',this.checked)"> 开放「实拍拍摄方案」</label>
-              <label><input type="checkbox" ${p.allow_ai_prompts ? 'checked' : ''} onchange="window.__lgTogglePerm('${c.id}','allow_ai_prompts',this.checked)"> 开放「AI视频/图片提示词」</label>
-              <span style="color:#94a3b8">🔒 剪辑工作流：永久锁定不开放</span>
+              <label><input type="checkbox" ${p.allow_shooting ? 'checked' : ''} onchange="window.__lgTogglePerm('${c.id}','allow_shooting',this.checked)"> ??????????</label>
+              <label><input type="checkbox" ${p.allow_ai_prompts ? 'checked' : ''} onchange="window.__lgTogglePerm('${c.id}','allow_ai_prompts',this.checked)"> ???AI??/??????</label>
+              <span style="color:#94a3b8">?? ?????????????</span>
             </div>
           </div>`;
       }).join('');
     } catch (e) {
-      box.innerHTML = '<div style="font-size:13px;color:#dc2626">加载失败：' + e + '</div>';
+      box.innerHTML = '<div style="font-size:13px;color:#dc2626">?????' + e + '</div>';
     }
   }
 
@@ -165,7 +224,7 @@
     });
   };
   window.__lgDeleteClient = async (cid) => {
-    if (!confirm('确定删除该客户记录吗？')) return;
+    if (!confirm('???????????')) return;
     await fetch(`/api/clients/${cid}`, { method: 'DELETE' });
     loadAdminClients();
   };
@@ -173,92 +232,53 @@
   function injectAdminClientsTab() {
     const modal = document.getElementById('settingsModal');
     if (!modal || document.getElementById('adminClientsCard')) return;
-
-    const innerHtml = `
-      <h3>👥 微信客户审核与分级权限 <button type="button" class="set-btn" style="float:right;padding:4px 12px;font-size:12px;cursor:pointer" onclick="window.__lgReloadClients()">🔄 刷新列表</button></h3>
-      <p style="margin:0 0 14px;font-size:13px;color:#64748b">审核通过后，可按客户单独勾选开放「实拍拍摄方案」或「AI 提示词」；<b>剪辑工作流后端物理屏蔽，永久不对客户开放</b>。</p>
-      <div id="adminClientsList"></div>`;
-
     const panel = modal.querySelector('.bm-page-panel');
     const bar = modal.querySelector('.bm-tabs-bar');
-    if (panel && bar) {
-      const sec = document.createElement('div');
-      sec.id = 'adminClientsCard';
-      sec.className = 'bm-section';
-      sec.innerHTML = innerHtml;
-      panel.appendChild(sec);
+    if (!panel || !bar) return;
 
-      const tab = document.createElement('button');
-      tab.type = 'button';
-      tab.className = 'bm-tab';
-      tab.textContent = '👥 微信客户审核与分级权限';
-      const newIdx = panel.querySelectorAll('.bm-section').length - 1;
-      tab.onclick = () => {
-        if (window.__lgActivateSettingsTab) window.__lgActivateSettingsTab(newIdx);
-      };
-      bar.appendChild(tab);
+    const sec = document.createElement('div');
+    sec.id = 'adminClientsCard';
+    sec.className = 'bm-section';
+    sec.innerHTML = `
+      <h3>?? ??????????? <button type="button" class="set-btn" style="float:right;padding:4px 12px;font-size:12px;cursor:pointer" onclick="window.__lgReloadClients()">?? ????</button></h3>
+      <p style="margin:0 0 14px;font-size:13px;color:#64748b">??????????????????????????AI ?????<b>????????????????????</b>?</p>
+      <div id="adminClientsList"></div>`;
+    panel.appendChild(sec);
 
-      const savedIdx = parseInt(sessionStorage.getItem('lg_settings_tab') || '0', 10);
-      if (savedIdx === newIdx && window.__lgActivateSettingsTab) {
-        window.__lgActivateSettingsTab(newIdx);
-      }
-    } else {
-      const h3s = modal.querySelectorAll('h3');
-      if (!h3s.length) return;
-      const container = h3s[0].parentElement;
-      const wrap = document.createElement('div');
-      wrap.id = 'adminClientsCard';
-      wrap.innerHTML = innerHtml;
-      while (wrap.firstChild) container.appendChild(wrap.firstChild);
+    const tab = document.createElement('button');
+    tab.type = 'button';
+    tab.className = 'bm-tab';
+    tab.textContent = '?? ??????';
+    const newIdx = panel.querySelectorAll('.bm-section').length - 1;
+    tab.onclick = () => {
+      if (window.__lgActivateSettingsTab) window.__lgActivateSettingsTab(newIdx);
+    };
+    bar.appendChild(tab);
+
+    const savedIdx = parseInt(sessionStorage.getItem('lg_settings_tab') || '0', 10);
+    if (savedIdx === newIdx && window.__lgActivateSettingsTab) {
+      window.__lgActivateSettingsTab(newIdx);
     }
-
     window.__lgReloadClients = loadAdminClients;
     loadAdminClients();
   }
 
-  // ---------------------------------------------------------
-  // 4. 手机竖屏预览开关（桌面端可随时模拟手机效果）
-  // ---------------------------------------------------------
-  function injectPortraitToggle() {
-    if (document.getElementById('btnMobilePortrait')) return;
-    const anchor = document.querySelector('.btn-header-settings') || document.querySelector('header button');
-    if (!anchor || !anchor.parentElement) return;
-    const btn = document.createElement('button');
-    btn.id = 'btnMobilePortrait';
-    btn.type = 'button';
-    btn.className = 'mobile-toggle-btn';
-    btn.textContent = '📱 竖屏';
-    btn.title = '切换手机竖屏预览模式';
-    if (localStorage.getItem(LS_PORTRAIT) === '1') {
-      document.body.classList.add('mobile-portrait-preview');
-      btn.classList.add('active');
-    }
-    btn.onclick = () => {
-      const on = document.body.classList.toggle('mobile-portrait-preview');
-      btn.classList.toggle('active', on);
-      localStorage.setItem(LS_PORTRAIT, on ? '1' : '0');
-    };
-    anchor.parentElement.insertBefore(btn, anchor);
-  }
-
-  // ---------------------------------------------------------
-  // 5. 客户侧：微信身份申请与权限状态栏
-  // ---------------------------------------------------------
+  // 5. ???????????????????
   function ensureApplyModal() {
     if (document.getElementById('clientApplyModal')) return;
     const div = document.createElement('div');
     div.id = 'clientApplyModal';
     div.innerHTML = `
       <div class="cam-box">
-        <h3>📱 微信客户身份认证</h3>
-        <p>填写您的微信号提交申请，创作者审核通过后即可按权限查看「实拍拍摄方案」或「AI 生成提示词」。</p>
-        <input id="camWechat" placeholder="请输入您的微信号（必填）">
-        <input id="camNick" placeholder="您的称呼 / 店铺名（如：王总-水果店）">
-        <input id="camNote" placeholder="备注需求（选填）">
+        <h3>?? ????????</h3>
+        <p>?????????????????????????????????????AI ???????</p>
+        <input id="camWechat" placeholder="????????????">
+        <input id="camNick" placeholder="???? / ????????-????">
+        <input id="camNote" placeholder="????????">
         <div id="camMsg" style="font-size:12px;color:#dc2626;min-height:18px;margin-bottom:6px"></div>
         <div class="cam-actions">
-          <button type="button" style="background:#e2e8f0;color:#334155" onclick="document.getElementById('clientApplyModal').classList.remove('open')">取消</button>
-          <button type="button" style="background:#2563eb;color:#fff" id="camSubmitBtn">提交审核</button>
+          <button type="button" style="background:#e2e8f0;color:#334155" onclick="document.getElementById('clientApplyModal').classList.remove('open')">??</button>
+          <button type="button" style="background:#2563eb;color:#fff" id="camSubmitBtn">????</button>
         </div>
       </div>`;
     document.body.appendChild(div);
@@ -267,9 +287,9 @@
       const nickname = (document.getElementById('camNick').value || '').trim();
       const note = (document.getElementById('camNote').value || '').trim();
       const msg = document.getElementById('camMsg');
-      if (!wechat_id) { msg.textContent = '请先填写微信号'; return; }
+      if (!wechat_id) { msg.textContent = '???????'; return; }
       msg.style.color = '#2563eb';
-      msg.textContent = '正在提交…';
+      msg.textContent = '?????';
       try {
         const r = await fetch('/api/client/apply', {
           method: 'POST',
@@ -277,25 +297,28 @@
           body: JSON.stringify({ wechat_id, nickname, note })
         });
         const d = await r.json();
-        if (!d.ok) { msg.style.color = '#dc2626'; msg.textContent = d.error || '提交失败'; return; }
+        if (!d.ok) { msg.style.color = '#dc2626'; msg.textContent = d.error || '????'; return; }
         if (d.token) localStorage.setItem(LS_TOKEN, d.token);
         msg.style.color = '#16a34a';
-        msg.textContent = d.message || '提交成功';
+        msg.textContent = d.message || '????';
         setTimeout(() => {
           document.getElementById('clientApplyModal').classList.remove('open');
-          refreshClientAuthBar();
+          syncClientAuthBar();
         }, 900);
       } catch (e) {
         msg.style.color = '#dc2626';
-        msg.textContent = '网络错误：' + e;
+        msg.textContent = '?????' + e;
       }
     };
   }
 
-  async function refreshClientAuthBar() {
-    if (isCreatorMode()) return;
-    ensureApplyModal();
+  async function syncClientAuthBar() {
     let bar = document.getElementById('clientAuthBar');
+    if (isCreatorMode()) {
+      if (bar) bar.style.display = 'none';
+      return;
+    }
+    ensureApplyModal();
     if (!bar) {
       bar = document.createElement('div');
       bar.id = 'clientAuthBar';
@@ -303,6 +326,7 @@
       if (target && target.parentElement) target.parentElement.insertBefore(bar, target);
       else document.body.prepend(bar);
     }
+    bar.style.display = 'flex';
     const token = localStorage.getItem(LS_TOKEN) || '';
     try {
       const r = await fetch('/api/client/me', { headers: token ? { 'X-Client-Token': token } : {} });
@@ -312,37 +336,47 @@
         const p = window.__LG_CLIENT_PERMS__;
         bar.innerHTML = `
           <div>
-            <div><b>✅ 已认证客户：</b>${d.nickname || d.wechat_id}</div>
+            <div><b>? ??????</b>${d.nickname || d.wechat_id}</div>
             <div class="cab-badges">
-              <span class="cab-badge ${p.allow_shooting ? '' : 'locked'}">${p.allow_shooting ? '✅ 实拍拍摄方案' : '🔒 实拍方案未开放'}</span>
-              <span class="cab-badge ${p.allow_ai_prompts ? '' : 'locked'}">${p.allow_ai_prompts ? '✅ AI生成提示词' : '🔒 AI提示词未开放'}</span>
-              <span class="cab-badge locked">🔒 剪辑工作流(仅内部)</span>
+              <span class="cab-badge ${p.allow_shooting ? '' : 'locked'}">${p.allow_shooting ? '? ??????' : '?? ???????'}</span>
+              <span class="cab-badge ${p.allow_ai_prompts ? '' : 'locked'}">${p.allow_ai_prompts ? '? AI?????' : '?? AI??????'}</span>
+              <span class="cab-badge locked">?? ?????(???)</span>
             </div>
           </div>`;
       } else if (d.status === 'pending') {
         bar.innerHTML = `
-          <div><b>⏳ 审核中：</b>微信号 ${d.wechat_id || ''} 正在等待创作者通过</div>
-          <button type="button" class="cab-btn" onclick="location.reload()">刷新状态</button>`;
+          <div><b>? ????</b>??? ${d.wechat_id || ''} ?????????</div>
+          <button type="button" class="cab-btn" onclick="location.reload()">????</button>`;
       } else {
         bar.innerHTML = `
-          <div><b>👋 欢迎浏览灵感库</b>（认证微信号后可查看专属拍摄方案）</div>
-          <button type="button" class="cab-btn" onclick="document.getElementById('clientApplyModal').classList.add('open')">微信认证</button>`;
+          <div><b>?? ???????</b>?????????????????</div>
+          <button type="button" class="cab-btn" onclick="document.getElementById('clientApplyModal').classList.add('open')">????</button>`;
       }
     } catch (e) {}
   }
 
-  function boot() {
+  function refreshAll() {
     enforceDefaultAll();
-    injectPortraitToggle();
+    syncPortraitButton();
     buildSettingsBookmarkTabs();
     injectAdminClientsTab();
-    refreshClientAuthBar();
-    setTimeout(() => {
-      enforceDefaultAll();
-      buildSettingsBookmarkTabs();
-      injectAdminClientsTab();
-    }, 500);
+    syncClientAuthBar();
   }
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
-  else boot();
+
+  // ????????????? / ????????????????????????
+  document.addEventListener('click', (e) => {
+    const btn = e.target.closest('button');
+    if (!btn) return;
+    const txt = btn.textContent || '';
+    if (txt.includes('??????') || txt.includes('??????')) {
+      setTimeout(() => {
+        syncPortraitButton();
+        syncClientAuthBar();
+      }, 60);
+    }
+  });
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', refreshAll);
+  else refreshAll();
+  setTimeout(refreshAll, 500);
 })();
