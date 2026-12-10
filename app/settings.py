@@ -64,7 +64,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "url": "",                       # OpenAI 兼容转写接口，如 http://192.168.68.200:9000/v1/audio/transcriptions
         "model": "",                     # openai_compat 的模型名；faster_whisper 的模型大小（small / medium）
         "api_key": "",
-        "language": "zh",
+        "language": "",
         "timeout": 120,
         "proxy_mode": "system",
         "proxy_url": "",

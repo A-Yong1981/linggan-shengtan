@@ -28,7 +28,7 @@ URL_RE = re.compile(r"https?://[^\s<>\x22\x27" + _FULLWIDTH + r"]+")
 _TRAIL = ".,;:!?)]}>'\"，。！？；：、）】》」』…"
 SHORT_PLATFORMS = ("douyin.com", "iesdouyin.com", "xiaohongshu.com", "xhslink.com", "kuaishou.com")
 YTDLP_PLATFORMS = ("x.com", "twitter.com", "bilibili.com", "b23.tv", "youtube.com", "youtu.be", "tiktok.com", "instagram.com")
-COBALT_UNSUPPORTED = ("douyin.com", "iesdouyin.com")
+COBALT_UNSUPPORTED = ("douyin.com", "iesdouyin.com", "xiaohongshu.com", "xhslink.com")
 FOREIGN_HOST_HINTS = (
     "x.com", "twitter.com", "twimg.com", "youtube.com", "youtu.be", "googlevideo.com", "ytimg.com",
     "tiktok.com", "tiktokcdn.com", "instagram.com", "cdninstagram.com", "fbcdn.net", "facebook.com",

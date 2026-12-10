@@ -92,7 +92,7 @@ def asr_cfg(override: dict | None = None) -> dict:
         "url": url,
         "model": model,
         "api_key": api_key,
-        "language": str(ov.get("language") if "language" in ov else (st.get("language") or "zh")).strip(),
+        "language": str(ov.get("language") if "language" in ov else (st.get("language") or "")).strip(),
         "timeout": float(st.get("timeout") or 120),
         "proxy_mode": proxy_mode,
         "proxy_url": proxy_url,
@@ -203,7 +203,7 @@ def fetch_asr_models(override: dict | None = None) -> dict:
 def _openai_compat(wav: Path, c: dict) -> list[dict]:
     import requests
     headers = {"Authorization": f"Bearer {c['api_key']}"} if c["api_key"] else {}
-    data = {"model": c["model"] or "whisper-1", "response_format": "verbose_json", "language": c["language"],
+    data = {"model": c["model"] or "whisper-1", "response_format": "verbose_json", **({"language": c["language"]} if c.get("language") and c.get("language").lower() != "auto" else {}),
             "timestamp_granularities[]": "segment"}
     with open(wav, "rb") as f:
         r = requests.post(
@@ -233,9 +233,17 @@ def _faster_whisper(wav: Path, c: dict) -> list[dict]:
     from faster_whisper import WhisperModel
     if _FW_MODEL is None:
         _FW_MODEL = WhisperModel(c["model"] or "small", device="cpu", compute_type="int8")
-    segs, _info = _FW_MODEL.transcribe(str(wav), language=c["language"] or None, vad_filter=True)
+    segs, _info = _FW_MODEL.transcribe(str(wav), language=(c["language"] if c.get("language") and c.get("language").lower() != "auto" else None), vad_filter=True)
     return [{"start": round(s.start, 2), "end": round(s.end, 2), "text": s.text.strip()} for s in segs if s.text.strip()]
 
+
+
+def _log_asr_error(message: str) -> None:
+    try:
+        from .monitor import _append_event
+        _append_event("error", "????", message)
+    except Exception:
+        pass
 
 def transcribe_video(video_path: Path, duration: float = 0) -> dict:
     """返回 {ok, engine, segments:[{start,end,text}], text, note}。不会抛异常。"""
@@ -258,6 +266,7 @@ def transcribe_video(video_path: Path, duration: float = 0) -> dict:
             return {"ok": True, "engine": eng, "segments": [], "text": "", "note": "没识别到人声（可能是纯音乐 / 环境声）"}
         return {"ok": True, "engine": eng, "segments": segs[:400], "text": text[:8000], "note": ""}
     except Exception as e:
+        _log_asr_error(f"?????{video_path.name}??{e}")
         return {"ok": False, "engine": eng, "segments": [], "text": "", "note": f"转写失败：{type(e).__name__}: {str(e)[:200]}"}
     finally:
         wav.unlink(missing_ok=True)
