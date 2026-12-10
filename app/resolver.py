@@ -639,6 +639,14 @@ def _try_douyin_share(url: str) -> dict | None:
         return None
 
 
+def _log_resolver_error(message: str) -> None:
+    try:
+        from .monitor import _append_event
+        _append_event("error", "视频解析", message)
+    except Exception:
+        pass
+
+
 def resolve_url(raw_url: str) -> dict:
     """多平台免费优先轮转：Cobalt / 内置解析 / yt-dlp 先上，搞不定自动转 TikHub 兜底。"""
     _TRACE.notes = []
@@ -648,6 +656,9 @@ def resolve_url(raw_url: str) -> dict:
         notes = list(getattr(_TRACE, "notes", []) or [])
         _TRACE.notes = None
     res["resolver_trace"] = notes
+    if res.get("resolver") == "direct" and notes:
+        src = str(res.get("source_url") or raw_url or "")[:80]
+        _log_resolver_error(f"链接解析失败（{src}）：" + " | ".join(notes[-3:]))
     return res
 
 

@@ -2093,3 +2093,21 @@ if(_origLoadQueueV37){
     loadOrdersBadge();
   };
 }
+
+// ---------- v3.7.10：一键清空监控面板异常告警日志 ----------
+async function clearMonitorEvents(ev){
+  if(ev){ ev.preventDefault(); ev.stopPropagation(); }
+  if(!confirm('确定清空全部历史异常告警记录吗？')) return;
+  try{
+    const r = await fetch('/api/monitor/events/clear', {method:'POST'});
+    const d = await r.json();
+    if(d.ok){
+      const evBox = document.getElementById('monEvents');
+      if(evBox) evBox.innerHTML = '<span class="muted">暂无异常告警记录</span>';
+    }else{
+      alert('清空失败：' + (d.error || r.status));
+    }
+  }catch(e){
+    alert('清空失败：' + e);
+  }
+}

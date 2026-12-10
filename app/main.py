@@ -623,6 +623,12 @@ async def monitor_run(request: Request):
     return await run_in_threadpool(run_check, deep)
 
 
+@app.post("/api/monitor/events/clear")
+async def monitor_events_clear():
+    from .monitor import clear_events
+    return await run_in_threadpool(clear_events)
+
+
 @app.post("/api/monitor/config")
 async def monitor_config_save(request: Request):
     from .monitor import update_monitor_cfg

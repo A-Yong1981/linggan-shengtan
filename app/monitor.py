@@ -89,6 +89,20 @@ def recent_events(limit: int = 30) -> list[dict]:
         return []
 
 
+
+def clear_events() -> dict[str, Any]:
+    """清空监控面板历史异常告警记录（v3.7.10）。"""
+    try:
+        p = _events_path()
+        if p.is_file():
+            p.write_text("", encoding="utf-8")
+    except Exception:
+        pass
+    with _LOCK:
+        if _LAST_REPORT:
+            _LAST_REPORT["events"] = []
+    return {"ok": True, "events": []}
+
 def _item(key: str, name: str, status: str, detail: str, latency_ms: int = 0, advice: str = "") -> dict[str, Any]:
     return {"key": key, "name": name, "status": status, "detail": detail, "latency_ms": latency_ms, "advice": advice}
 
