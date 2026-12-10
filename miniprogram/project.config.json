@@ -1,0 +1,12 @@
+{
+  "miniprogramRoot": "./",
+  "projectname": "linggan-shengtan-mp",
+  "appid": "请替换为你的小程序AppID",
+  "setting": {
+    "es6": true,
+    "enhance": true,
+    "postcss": true,
+    "minified": true
+  },
+  "compileType": "miniprogram"
+}

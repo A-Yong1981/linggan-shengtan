@@ -8,7 +8,7 @@ window.fetch = (url, opts = {}) => {
   }catch(_){}
   return _origFetch(url, opts);
 };
-let mediaType = 'image';
+let mediaType = '';
 let selectedL1 = '';
 let selectedL2 = '';
 let selectedL3 = '';
@@ -2111,3 +2111,47 @@ async function clearMonitorEvents(ev){
     alert('清空失败：' + e);
   }
 }
+
+// === v3.7.13 ???????????? ===
+(function initSettingsCardGrid() {
+  function applyCardGrid() {
+    const modal = document.getElementById('settingsModal');
+    if (!modal || modal.dataset.cardGridApplied === '1') return;
+    const h3s = Array.from(modal.querySelectorAll('h3'));
+    if (h3s.length < 2) return;
+    const parent = h3s[0].parentElement;
+    // ?? A??? h3 ????????????????? grid????? card?
+    if (h3s[0].parentElement !== h3s[1].parentElement && h3s[0].parentElement.parentElement === h3s[1].parentElement.parentElement) {
+      const grid = h3s[0].parentElement.parentElement;
+      grid.classList.add('settings-grid');
+      Array.from(grid.children).forEach(el => {
+        if (el.querySelector('h3')) el.classList.add('settings-card');
+      });
+    } else {
+      // ?? B?h3 ?????????????? h3 ??????? .settings-card
+      const grid = document.createElement('div');
+      grid.className = 'settings-grid';
+      let currentCard = null;
+      const children = Array.from(parent.children);
+      let firstH3Idx = children.findIndex(el => el.tagName === 'H3');
+      if (firstH3Idx < 0) return;
+      const anchor = children[firstH3Idx];
+      parent.insertBefore(grid, anchor);
+      for (let i = firstH3Idx; i < children.length; i++) {
+        const el = children[i];
+        if (el.tagName === 'H3') {
+          currentCard = document.createElement('div');
+          currentCard.className = 'settings-card';
+          grid.appendChild(currentCard);
+        }
+        if (currentCard) currentCard.appendChild(el);
+      }
+    }
+    modal.dataset.cardGridApplied = '1';
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', applyCardGrid);
+  } else {
+    applyCardGrid();
+  }
+})();

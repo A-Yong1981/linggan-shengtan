@@ -1,0 +1,9 @@
+.wrap { padding: 20rpx; }
+.hero { width: 100%; height: 520rpx; background: #0f172a; border-radius: 16rpx; }
+.sec { background: #fff; border-radius: 16rpx; padding: 20rpx; margin-top: 16rpx; }
+.h1 { font-size: 32rpx; font-weight: 700; display: block; }
+.sub { font-size: 24rpx; color: #64748b; margin-top: 8rpx; display: block; }
+.h2 { font-size: 28rpx; font-weight: 700; color: #1d4ed8; display: block; margin-bottom: 12rpx; }
+.body { font-size: 24rpx; color: #334155; line-height: 1.6; white-space: pre-wrap; }
+.pbox { background: #f8fafc; padding: 14rpx; border-radius: 10rpx; margin-bottom: 12rpx; }
+.pname { font-size: 24rpx; font-weight: 700; display: block; margin-bottom: 6rpx; }

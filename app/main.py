@@ -1258,3 +1258,8 @@ def run():
 
 if __name__ == "__main__":
     run()
+
+# === v3.8.1: 微信客户审核路由与 API 物理字段裁切中间件 ===
+from .clients import router as _clients_router, ClientPermissionMiddleware as _ClientPermissionMiddleware
+app.add_middleware(_ClientPermissionMiddleware)
+app.include_router(_clients_router)

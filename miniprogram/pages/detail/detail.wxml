@@ -1,0 +1,18 @@
+<view class="wrap" wx:if="{{item}}">
+  <image class="hero" src="{{item.cover_url || item.frame_start}}" mode="aspectFit" />
+  <view class="sec">
+    <text class="h1">{{item.title}}</text>
+    <text class="sub">{{item.theme || ''}}</text>
+  </view>
+  <view class="sec" wx:if="{{perms.allow_shooting && item.analysis_slots && item.analysis_slots.shooting}}">
+    <text class="h2">🎬 实拍拍摄方案</text>
+    <text class="body">{{shootingText}}</text>
+  </view>
+  <view class="sec" wx:if="{{perms.allow_ai_prompts && promptList.length}}">
+    <text class="h2">✨ AI 生成提示词</text>
+    <view class="pbox" wx:for="{{promptList}}" wx:key="model">
+      <text class="pname">{{item.model}}</text>
+      <text class="body" user-select="true">{{item.text}}</text>
+    </view>
+  </view>
+</view>
