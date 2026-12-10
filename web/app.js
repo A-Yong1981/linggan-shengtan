@@ -1547,38 +1547,142 @@ async function saveContentType(id){
   if(d.ok){ const i = items.findIndex(x=>x.id===id); if(i>=0) items[i] = {...items[i], ...d}; show(id); }
 }
 
-// ---------- 语音转写设置 ----------
+// ---------- 语音转写设置（v3.5：硅基流动/Groq 一键预设 + 拉取筛选模型 + 代理 + 测速） ----------
+let asrPlatforms = [];
 async function loadAsrConfig(){
   const box = document.getElementById('asrBox'), badge = document.getElementById('asrBadge');
   if(!box) return;
   let d; try{ d = await (await fetch('/api/asr-config')).json(); }catch(_){ return; }
   if(!d.ok){ if(badge) badge.textContent = '需先解锁创作者工作台'; return; }
+  asrPlatforms = d.platforms || [];
   const c = d.config || {};
-  if(badge){ badge.textContent = d.engine ? ('已启用：' + d.engine) : '未启用'; badge.style.color = d.engine ? '#16a34a' : '#64748b'; }
+  const curPlat = c.platform || (c.url && c.url.includes('siliconflow') ? 'siliconflow' : (c.url && c.url.includes('groq.com') ? 'groq' : 'custom'));
+  const meta = asrPlatforms.find(x=>x.id===curPlat) || asrPlatforms[0] || {};
+  const presets = meta.preset_models || [];
+  const pMode = c.proxy_mode || 'system';
+  if(badge){
+    badge.textContent = d.engine ? ('已启用：' + (meta.id && meta.id!=='custom' ? meta.id : d.engine) + (c.model ? ' · ' + c.model : '')) : '未启用';
+    badge.style.color = d.engine ? '#16a34a' : '#64748b';
+  }
   const opt = (v,l)=>`<option value="${v}" ${c.provider===v?'selected':''}>${l}</option>`;
   box.innerHTML = `
-    <p class="muted" style="margin:2px 0 8px">领取实拍视频时，自动把口播 / 原声转成带时间点的文字，智能体用它拆配音文案和叙事结构。临时音频用完即删。没配置也能用，配音文案会标“推断”。</p>
-    <div class="set-row"><span style="min-width:96px">转写方式</span><select id="asrProvider" class="set-input">
-      ${opt('auto','自动（填了地址用接口，否则用本机 faster-whisper）')}${opt('openai_compat','OpenAI 兼容接口')}${opt('faster_whisper','本机 faster-whisper')}${opt('none','不转写')}</select></div>
-    <div class="set-row"><span style="min-width:96px">接口地址</span><input id="asrUrl" class="set-input" style="flex:1" value="${escHtml(c.url||'')}" placeholder="http://局域网IP:端口/v1/audio/transcriptions"></div>
-    <div class="set-row"><span style="min-width:96px">模型名</span><input id="asrModel" class="set-input" style="flex:1" value="${escHtml(c.model||'')}" placeholder="接口：whisper-1 / SenseVoiceSmall；本机：small / medium"></div>
-    <div class="set-row"><span style="min-width:96px">API Key</span><input id="asrKey" type="password" class="set-input" style="flex:1" value="" placeholder="${c.has_api_key?'已保存（留空不修改）':'局域网服务一般不需要'}"></div>
-    <div class="set-row"><button type="button" class="set-btn" onclick="testAsrConfig()">测试</button>
-      <button type="button" class="set-btn primary" onclick="saveAsrConfig()">保存</button> <span id="asrMsg" class="muted"></span></div>
-    <p class="muted" style="margin:4px 0 0">本机 faster-whisper：${d.faster_whisper_installed?'已安装':'未安装（需要时运行 pip install faster-whisper，首次转写会下载模型）'}</p>`;
+    <p class="muted" style="margin:2px 0 8px">推荐直接选用硅基流动（国内直连）或 Groq（免费额度大，需代理）：选好平台后只需填 API Key，可一键拉取筛选转写模型并测速，NAS 零内存占用。</p>
+    <div class="set-row">
+      <span style="min-width:80px">快捷平台</span>
+      <select id="asrPlatform" class="set-input" style="flex:1" onchange="onAsrPlatformChange()">
+        ${asrPlatforms.map(p=>`<option value="${escHtml(p.id)}" ${p.id===curPlat?'selected':''}>${escHtml(p.label)}</option>`).join('')}
+      </select>
+      <select id="asrProvider" class="set-input" style="width:auto;min-width:170px">
+        ${opt('auto','自动（优先云端接口）')}${opt('openai_compat','OpenAI 兼容接口')}${opt('faster_whisper','本机 faster-whisper')}${opt('none','不转写')}
+      </select>
+    </div>
+    <div class="set-row">
+      <span style="min-width:80px">API Key</span>
+      <input id="asrKey" type="password" class="set-input" style="flex:1" value="" placeholder="${c.has_api_key?'已保存（留空不修改）':'填写该平台的 API Key'}">
+      <button type="button" class="set-btn" onclick="fetchAsrModels()">拉取并筛选模型</button>
+    </div>
+    <div class="set-row">
+      <span style="min-width:80px">接口地址</span>
+      <input id="asrUrl" class="set-input" style="flex:1" value="${escHtml(c.url||meta.url||'')}" placeholder="https://.../v1/audio/transcriptions">
+    </div>
+    <div class="set-row">
+      <span style="min-width:80px">转写模型</span>
+      <input id="asrModel" class="set-input" list="asrModelList" style="flex:1" value="${escHtml(c.model||meta.default_model||'')}" placeholder="点上方拉取或直接选择下方预设">
+      <datalist id="asrModelList">${presets.map(m=>`<option value="${escHtml(m)}">`).join('')}</datalist>
+    </div>
+    <div id="asrModelChips" class="set-row" style="margin-top:2px">
+      ${presets.map(m=>`<button type="button" class="set-btn" onclick="pickAsrModel('${m.replace(/'/g,"\'")}')">${escHtml(m)}</button>`).join('')}
+    </div>
+    <div class="set-row" style="background:#f8fafc;padding:8px 10px;border-radius:8px;border:1px solid #e2e8f0">
+      <span style="font-size:12px;font-weight:700;color:#334155">网络代理：</span>
+      <label style="font-size:12px"><input type="radio" name="asrProxyMode" value="system" ${pMode==='system'?'checked':''} onchange="onAsrProxyModeChange('system')"> 跟随系统</label>
+      <label style="font-size:12px"><input type="radio" name="asrProxyMode" value="none" ${pMode==='none'?'checked':''} onchange="onAsrProxyModeChange('none')"> 直连</label>
+      <label style="font-size:12px"><input type="radio" name="asrProxyMode" value="custom" ${pMode==='custom'?'checked':''} onchange="onAsrProxyModeChange('custom')"> 自定义代理</label>
+      <input id="asrProxyUrl" class="set-input" style="flex:1;min-width:190px;display:${pMode==='custom'?'':'none'}" value="${escHtml(c.proxy_url||'')}" placeholder="如 http://127.0.0.1:7890 或 socks5h://192.168.1.x:7890">
+    </div>
+    <div id="asrPlatformTip" class="muted" style="margin:4px 0">${renderAsrTip(meta)}</div>
+    <div class="set-row">
+      <button type="button" class="set-btn" onclick="testAsrConfig()">⚡ 测速测试</button>
+      <button type="button" class="set-btn primary" onclick="saveAsrConfig()">保存转写配置</button>
+      <span id="asrMsg" class="muted"></span>
+    </div>`;
+}
+function renderAsrTip(meta){
+  if(!meta) return '';
+  const parts = [];
+  if(meta.console_url) parts.push(`获取 API Key：<a href="${escHtml(meta.console_url)}" target="_blank" rel="noopener">${escHtml(meta.console_url)}</a>`);
+  if(meta.needs_proxy_hint) parts.push('提示：国内网络访问 Groq 建议在上方选择“自定义代理”填写局域网代理地址。');
+  return parts.join(' ｜ ');
+}
+function onAsrPlatformChange(){
+  const pid = document.getElementById('asrPlatform')?.value || 'custom';
+  const meta = asrPlatforms.find(x=>x.id===pid);
+  if(!meta) return;
+  if(meta.url) document.getElementById('asrUrl').value = meta.url;
+  if(meta.default_model) document.getElementById('asrModel').value = meta.default_model;
+  const presets = meta.preset_models || [];
+  const dl = document.getElementById('asrModelList');
+  const chips = document.getElementById('asrModelChips');
+  if(dl) dl.innerHTML = presets.map(m=>`<option value="${escHtml(m)}">`).join('');
+  if(chips) chips.innerHTML = presets.map(m=>`<button type="button" class="set-btn" onclick="pickAsrModel('${m.replace(/'/g,"\'")}')">${escHtml(m)}</button>`).join('');
+  const tip = document.getElementById('asrPlatformTip');
+  if(tip) tip.innerHTML = renderAsrTip(meta);
+}
+function onAsrProxyModeChange(mode){
+  const el = document.getElementById('asrProxyUrl');
+  if(el) el.style.display = mode==='custom' ? '' : 'none';
+}
+function pickAsrModel(m){
+  const el = document.getElementById('asrModel');
+  if(el) el.value = m;
+}
+function collectAsrPayload(){
+  const proxy_mode = document.querySelector('input[name="asrProxyMode"]:checked')?.value || 'system';
+  return {
+    platform: document.getElementById('asrPlatform')?.value || '',
+    provider: document.getElementById('asrProvider')?.value || 'auto',
+    url: (document.getElementById('asrUrl')?.value || '').trim(),
+    model: (document.getElementById('asrModel')?.value || '').trim(),
+    api_key: (document.getElementById('asrKey')?.value || '').trim(),
+    proxy_mode,
+    proxy_url: (document.getElementById('asrProxyUrl')?.value || '').trim(),
+  };
+}
+async function fetchAsrModels(){
+  const m = document.getElementById('asrMsg');
+  if(m){ m.style.color='#64748b'; m.textContent='正在拉取并筛选语音转写模型…'; }
+  const d = await (await fetch('/api/asr-config/models', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(collectAsrPayload())})).json();
+  const models = d.models || [];
+  const dl = document.getElementById('asrModelList');
+  const chips = document.getElementById('asrModelChips');
+  if(dl) dl.innerHTML = models.map(x=>`<option value="${escHtml(x)}">`).join('');
+  if(chips) chips.innerHTML = models.slice(0, 16).map(x=>`<button type="button" class="set-btn" onclick="pickAsrModel('${x.replace(/'/g,"\'")}')">${escHtml(x)}</button>`).join('');
+  const inp = document.getElementById('asrModel');
+  if(inp && models.length && !models.includes(inp.value)) inp.value = models[0];
+  if(m){
+    m.style.color = d.ok ? '#16a34a' : '#dc2626';
+    m.textContent = d.ok ? (d.note || `已筛选出 ${models.length} 个转写模型`) : (d.error || '拉取失败');
+  }
 }
 async function saveAsrConfig(){
-  const body = {provider: document.getElementById('asrProvider').value, url: document.getElementById('asrUrl').value.trim(),
-    model: document.getElementById('asrModel').value.trim(), api_key: document.getElementById('asrKey').value.trim()};
-  const r = await fetch('/api/asr-config', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+  const m = document.getElementById('asrMsg');
+  if(m){ m.style.color='#64748b'; m.textContent='正在保存…'; }
+  const r = await fetch('/api/asr-config', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(collectAsrPayload())});
   const d = await r.json();
-  document.getElementById('asrMsg').textContent = d.ok ? ('已保存：' + (d.engine || '未启用')) : ('失败：'+(d.error||r.status));
+  if(m){
+    m.style.color = d.ok ? '#16a34a' : '#dc2626';
+    m.textContent = d.ok ? ('已保存：' + (d.engine || '未启用')) : ('失败：'+(d.error||r.status));
+  }
   if(d.ok) setTimeout(loadAsrConfig, 600);
 }
 async function testAsrConfig(){
-  const m = document.getElementById('asrMsg'); m.textContent = '测试中…';
-  const d = await (await fetch('/api/asr-config/test', {method:'POST'})).json();
-  m.textContent = d.ok ? `✓ ${d.engine}${d.reachable===false?'（接口连不上）':''}` : `✗ ${d.engine || '未启用'}${d.error?'：'+d.error:''}`;
+  const m = document.getElementById('asrMsg');
+  if(m){ m.style.color='#64748b'; m.textContent='正在发送测试音频测速…'; }
+  const d = await (await fetch('/api/asr-config/test', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(collectAsrPayload())})).json();
+  if(m){
+    m.style.color = d.ok ? '#16a34a' : '#dc2626';
+    m.textContent = d.ok ? ('✓ ' + (d.message || d.engine)) : ('✗ ' + (d.error || d.engine || '测试失败'));
+  }
 }
 
 // 打开设置 / 进入工作台时，向量设置加载完顺带加载语音转写设置

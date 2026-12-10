@@ -601,10 +601,15 @@ async def vector_config_test(request: Request):
 
 @app.get("/api/asr-config")
 def asr_config_get():
-    from .transcribe import asr_cfg, engine, _has_faster_whisper
+    from .transcribe import ASR_PLATFORMS, asr_cfg, engine, _has_faster_whisper
     c = asr_cfg()
-    return {"ok": True, "config": {**{k: v for k, v in c.items() if k != "api_key"}, "has_api_key": bool(c["api_key"])},
-            "engine": engine() or "", "faster_whisper_installed": _has_faster_whisper()}
+    return {
+        "ok": True,
+        "platforms": ASR_PLATFORMS,
+        "config": {**{k: v for k, v in c.items() if k != "api_key"}, "has_api_key": bool(c["api_key"])},
+        "engine": engine() or "",
+        "faster_whisper_installed": _has_faster_whisper(),
+    }
 
 
 @app.post("/api/asr-config")
@@ -614,10 +619,10 @@ async def asr_config_save(request: Request):
     patch = {}
     if str(body.get("provider") or "") in ("auto", "openai_compat", "faster_whisper", "none"):
         patch["provider"] = body["provider"]
-    for k in ("url", "model", "language"):
+    for k in ("platform", "url", "model", "language", "proxy_mode", "proxy_url"):
         if k in body:
             patch[k] = str(body.get(k) or "").strip()
-    if str(body.get("api_key") or "").strip():
+    if str(body.get("api_key") or "").strip() and str(body.get("api_key")).strip() != "******":
         patch["api_key"] = str(body["api_key"]).strip()
     if body.get("clear_api_key"):
         patch["api_key"] = ""
@@ -626,10 +631,21 @@ async def asr_config_save(request: Request):
     return asr_config_get()
 
 
+@app.post("/api/asr-config/models")
+async def asr_config_models(request: Request):
+    from .transcribe import fetch_asr_models
+    body = await request.json() or {}
+    return await run_in_threadpool(fetch_asr_models, body)
+
+
 @app.post("/api/asr-config/test")
-async def asr_config_test():
+async def asr_config_test(request: Request):
     from .transcribe import test_asr
-    return await run_in_threadpool(test_asr)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    return await run_in_threadpool(test_asr, body or {})
 
 
 def _image_hits_payload(request: Request, hits: list[dict]) -> list[dict]:
