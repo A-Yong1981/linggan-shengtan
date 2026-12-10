@@ -1,3 +1,7 @@
+import os as _tz_os, time as _tz_time
+_tz_os.environ["TZ"] = "Asia/Shanghai"
+if hasattr(_tz_time, "tzset"):
+    _tz_time.tzset()
 """FastAPI 入口。启动：uvicorn app.main:app --host 127.0.0.1 --port 8080"""
 if __package__ in (None, ""):
     import sys as _sys

@@ -647,7 +647,7 @@ def _log_resolver_error(message: str) -> None:
         pass
 
 
-# v3.7.11: douyin /search/ fallback to first hot video
+# v3.7.12: douyin /search/ fallback (self-contained)
 def _extract_first_douyin_aweme_id(obj):
     if isinstance(obj, dict):
         aid = str(obj.get("aweme_id") or "").strip()
@@ -665,7 +665,7 @@ def _extract_first_douyin_aweme_id(obj):
     return ""
 
 
-def _expand_douyin_search_url(raw_url: str, notes: list[str]) -> str:
+def _expand_douyin_search_url(raw_url: str, notes: list) -> str:
     import re as _re
     from urllib.parse import unquote as _unquote
     m = _re.search(r"https?://(?:www\.)?douyin\.com/search/([^/?#]+)", raw_url or "", _re.I)
@@ -673,6 +673,11 @@ def _expand_douyin_search_url(raw_url: str, notes: list[str]) -> str:
         return raw_url
     kw = _unquote(m.group(1)).strip()[:40]
     if not kw:
+        return raw_url
+    try:
+        from .trends import _resolver_cfg, _tikhub_req
+    except Exception as e:
+        notes.append(f"douyin_search_import_err: {e}")
         return raw_url
     key = _resolver_cfg().get("tikhub_api_key", "")
     if not key:
@@ -705,6 +710,9 @@ def _expand_douyin_search_url(raw_url: str, notes: list[str]) -> str:
 
 
 def resolve_url(raw_url: str) -> dict:
+    if "douyin.com/search/" in (raw_url or ""):
+        raw_url = _expand_douyin_search_url(raw_url, [])
+
     """多平台免费优先轮转：Cobalt / 内置解析 / yt-dlp 先上，搞不定自动转 TikHub 兜底。"""
     _TRACE.notes = []
     try:
