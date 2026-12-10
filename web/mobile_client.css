@@ -1,56 +1,61 @@
-/* ???? v3.8.2???????????? + ???????????? */
+/* ???? v3.8.3?Win11 ????????? + ???????????? */
 
-/* 1. ???????????? + ??????? */
+/* =========================================================
+   1. ??????Win11 ???????????????
+   ========================================================= */
 #settingsModal > div {
-  max-width: 1120px !important;
-  width: 92vw !important;
-  background: #f1f5f9 !important;
-  border-radius: 16px !important;
+  max-width: 1160px !important;
+  width: 93vw !important;
+  background: #e8eef5 !important;
+  border-radius: 14px !important;
   padding: 0 !important;
   overflow: hidden !important;
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.25) !important;
 }
 #settingsModal .bm-modal-header {
   display: flex !important;
   align-items: center !important;
   justify-content: space-between !important;
-  padding: 16px 24px 10px !important;
-  background: #f1f5f9 !important;
+  padding: 14px 22px 8px !important;
+  background: #e8eef5 !important;
 }
 #settingsModal .bm-tabs-bar {
   display: flex !important;
   align-items: flex-end !important;
-  gap: 6px !important;
-  padding: 6px 24px 0 !important;
-  background: #f1f5f9 !important;
-  border-bottom: 1px solid #cbd5e1 !important;
+  gap: 2px !important;
+  padding: 6px 18px 0 !important;
+  background: #e8eef5 !important;
   overflow-x: auto !important;
   flex-wrap: nowrap !important;
+  scrollbar-width: thin;
 }
 #settingsModal .bm-tab {
+  position: relative !important;
   flex-shrink: 0 !important;
-  padding: 10px 16px !important;
-  border: 1px solid #cbd5e1 !important;
-  border-bottom: none !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 6px !important;
+  padding: 10px 18px !important;
+  border: none !important;
   border-radius: 10px 10px 0 0 !important;
-  background: #e2e8f0 !important;
+  background: transparent !important;
   color: #475569 !important;
   font-size: 13px !important;
-  font-weight: 600 !important;
+  font-weight: 500 !important;
   cursor: pointer !important;
   white-space: nowrap !important;
+  transition: background 0.15s, color 0.15s !important;
 }
-#settingsModal .bm-tab:hover {
-  background: #f8fafc !important;
+#settingsModal .bm-tab:not(.active):hover {
+  background: rgba(255, 255, 255, 0.55) !important;
   color: #0f172a !important;
 }
 #settingsModal .bm-tab.active {
   background: #ffffff !important;
-  color: #2563eb !important;
+  color: #0f172a !important;
   font-weight: 700 !important;
-  border-color: #cbd5e1 !important;
-  border-top: 3px solid #2563eb !important;
-  margin-bottom: -1px !important;
-  padding-bottom: 11px !important;
+  box-shadow: 0 -2px 10px rgba(15, 23, 42, 0.06) !important;
+  z-index: 2 !important;
 }
 #settingsModal .bm-page-panel {
   background: #ffffff !important;
@@ -58,6 +63,7 @@
   min-height: 460px !important;
   max-height: 75vh !important;
   overflow-y: auto !important;
+  border-radius: 12px 12px 0 0 !important;
 }
 #settingsModal .bm-section {
   display: none !important;
@@ -73,7 +79,9 @@
   color: #0f172a !important;
 }
 
-/* 2. ??????????????? */
+/* =========================================================
+   2. ??????????? ???????? 430px ????
+   ========================================================= */
 .mobile-toggle-btn {
   display: inline-flex;
   align-items: center;
@@ -86,6 +94,7 @@
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
+  margin-left: 6px;
 }
 .mobile-toggle-btn.active {
   background: #2563eb;
@@ -96,12 +105,14 @@ body.mobile-portrait-preview {
   max-width: 430px !important;
   margin: 0 auto !important;
   background: #f8fafc !important;
-  box-shadow: 0 0 32px rgba(15, 23, 42, 0.16) !important;
+  box-shadow: 0 0 36px rgba(15, 23, 42, 0.2) !important;
   min-height: 100vh;
   overflow-x: hidden !important;
 }
 
-/* 3. ?????????? */
+/* =========================================================
+   3. ??????????????
+   ========================================================= */
 #clientAuthBar {
   display: flex;
   align-items: center;
@@ -134,6 +145,9 @@ body.mobile-portrait-preview {
 .client-admin-perms { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; font-size: 13px; color: #334155; }
 .client-admin-perms label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
 
+/* =========================================================
+   4. ???????????????? <=768px ????????????????
+   ========================================================= */
 @media (max-width: 768px) {
   body { overflow-x: hidden; background: #f8fafc; }
   header, .topbar, .header { flex-wrap: wrap !important; padding: 8px 10px !important; gap: 6px !important; }
