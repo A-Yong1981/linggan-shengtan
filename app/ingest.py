@@ -836,8 +836,13 @@ def _apply_fields(item: dict, data: dict, actor: str = "agent") -> dict:
             merged = dict(item.get(k) or {})
             for key, val in _json_obj(data[k]).items():
                 if isinstance(val, str):
-                    val = {"text": val}
-                if isinstance(val, dict) and val.get("text"):
+                    val = {"text": val.strip()}
+                elif isinstance(val, dict) and not val.get("text"):
+                    for alt in ("prompt", "content", "value", "cn", "en"):
+                        if val.get(alt):
+                            val = {**val, "text": str(val[alt]).strip()}
+                            break
+                if isinstance(val, dict) and str(val.get("text") or "").strip():
                     val.setdefault("by", "agent")
                     val["updated_at"] = _now()
                     merged[str(key)] = val
@@ -927,7 +932,9 @@ def complete_item(item_id: str, data: dict, temp_video_token: str = "") -> dict:
         item["analysis_mode"] = str(data["analysis_mode"])
     if (item.get("title") or "") == "待智能体拆解" and item.get("theme"):
         item["title"] = item["theme"][:30]
-    gaps = breakdown_gaps(item)
+    gaps = list(breakdown_gaps(item) or [])
+    if not (item.get("recreate_prompts") or {}) and not any("recreate_prompts" in g for g in gaps):
+        gaps.append("recreate_prompts?AI ?????????? required_outputs ???")
     accept = str(data.get("accept_incomplete") or "").strip().lower() in ("1", "true", "yes", "是")
     slots = dict(item.get("analysis_slots") or {}) if isinstance(item.get("analysis_slots"), dict) else {}
     if gaps and not accept:
