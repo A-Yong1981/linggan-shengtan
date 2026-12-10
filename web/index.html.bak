@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>灵感圣坛</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0%25' stop-color='%2338bdf8'/%3E%3Cstop offset='100%25' stop-color='%232563eb'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='36' height='36' rx='10' fill='%23eff6ff'/%3E%3Cpath d='M18 6c-3 4.5-6.5 8-6.5 12a6.5 6.5 0 0 0 13 0c0-4-3.5-7.5-6.5-12z' fill='url(%23g)'/%3E%3Cpath d='M7 25c3.5-2 7.5-2 11 0s7.5 2 11 0M9 29.5c3-1.4 6-1.4 9 0s6 1.4 9 0' fill='none' stroke='%230284c7' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css"></head>
+<body class="client-mode">
+<div id="authBox" style="display:none;max-width:480px;margin:40px auto;padding:20px;border:1px solid #ddd;border-radius:12px;background:#fff">
+  <h2 id="authTitle">🔐 登录</h2>
+  <div id="authBody"></div>
+</div>
+<div id="mainBox">
+<header>
+  <h1 class="brand">
+    <span class="brand-logo" aria-hidden="true">
+      <svg viewBox="0 0 36 36" width="30" height="30" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="springGrad" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#38bdf8"/>
+            <stop offset="100%" stop-color="#2563eb"/>
+          </linearGradient>
+        </defs>
+        <rect width="36" height="36" rx="10" fill="#eff6ff"/>
+        <path d="M18 5.5c-2.9 4.4-6.2 7.8-6.2 11.4a6.2 6.2 0 0 0 12.4 0c0-3.6-3.3-7-6.2-11.4z" fill="url(#springGrad)"/>
+        <path d="M15.8 15.2c-.4 1.6.3 3.1 1.7 3.7" fill="none" stroke="#e0f2fe" stroke-width="1.6" stroke-linecap="round"/>
+        <path d="M6.5 24.8c3.6-2 7.8-2 11.5 0s7.9 2 11.5 0M9 29.5c3-1.5 6-1.5 9 0s6 1.5 9 0" fill="none" stroke="#0284c7" stroke-width="2.2" stroke-linecap="round"/>
+      </svg>
+    </span>
+    <span>灵感圣坛 <small>实体店 · 电商 商业视觉案例展厅</small></span>
+  </h1>
+  <div class="mode-switch" title="切换客户展示视图与创作者工作台">
+    <button id="btnModeClient" class="active" onclick="setViewMode('client')">🛍️ 客户选型展厅</button>
+    <button id="btnModeCreator" onclick="enterCreatorMode()">🛠️ 创作者工作台</button>
+  </div>
+  <div class="tabs">
+    <button id="tabImage" class="on" onclick="setMedia('image')">🖼️ 图片</button>
+    <button id="tabVideo" onclick="setMedia('video')">🎬 视频</button>
+    <button id="tabAll" onclick="setMedia('')">全部</button>
+    <button type="button" onclick="openTrendsModal()" style="border-color:#f97316;color:#ea580c">🔥 每日热门</button>
+  </div>
+  <div class="search">
+    <input id="q" placeholder="搜标题、提示词、关键词、标签、作者…" onkeydown="if(event.key==='Enter')load()">
+    <button onclick="load()">搜索</button>
+  </div>
+  <div class="creator-actions creator-only">
+    <button class="btn-header-add" onclick="openAddModal()">➕ 丢个灵感</button>
+      <button class="btn-header-settings" onclick="openOrdersModal()" title="查看客户提交的推广意向单、完结与检索历史订单">📋 客户订单 <span class="badge" id="ordersCount">0</span></button>
+    <button class="btn-header-settings" onclick="openQueueModal()" title="交给 MCP 智能体处理的灵感">🧩 待处理 <span class="badge" id="queueCount">0</span></button>
+    <button class="btn-header-settings" onclick="openSettingsModal()">⚙️ 设置</button>
+    <button class="btn-header-settings" onclick="lockCreatorMode()" title="锁定工作台并切回客户展厅">🔒 锁定</button>
+  </div>
+</header>
+
+<div class="ai">
+    <input id="aiQuery" placeholder="用一句大白话描述你想要的推广效果，比如：“水果店想拍夏天吸引路人的果汁视频”" onkeydown="if(event.key==='Enter')aiSearch()">
+    <button onclick="aiSearch()">✨ 帮我找案例</button>
+    <button type="button" class="btn-img-search" onclick="pickSearchImage()" title="上传一张参考图，按画面找相似案例">📷 以图搜图</button>
+    <input type="file" id="imgSearchFile" accept="image/*" style="display:none" onchange="imageSearch(this)">
+  </div>
+  <div id="aiResult"></div>
+
+<section class="pill-filters" id="filterPanel">
+  <div class="pill-row">
+    <div class="pill-group" id="rowL1"></div>
+  </div>
+  <div class="pill-row">
+    <div class="pill-group" id="rowL2"></div>
+  </div>
+  <div class="pill-row">
+    <div class="pill-group" id="rowL3"></div>
+  </div>
+  <div class="filter-meta">
+    <span id="count"></span>
+    <span class="filter-tip">视频只显示一张主图，鼠标移上去看前中尾三帧；图片点一下放大看。</span>
+  </div>
+</section>
+
+<div id="grid"></div>
+<div id="hoverPop" style="display:none;position:fixed;z-index:60;pointer-events:none;background:#fff;border:1px solid #ddd;border-radius:10px;padding:8px;box-shadow:0 4px 16px rgba(0,0,0,.25);width:420px;max-width:90vw">
+  <div id="hoverFrames" style="display:flex;gap:4px"></div>
+  <p style="margin:4px 0 0;font-size:12px;color:#888">前 / 中 / 尾 三帧预览</p>
+</div>
+<div id="lightbox" style="display:none;position:fixed;inset:0;z-index:1200;background:rgba(0,0,0,.85);align-items:center;justify-content:center;cursor:zoom-out" onclick="closeLightbox()">
+  <img id="lightboxImg" style="max-width:92vw;max-height:92vh;border-radius:8px" onclick="event.stopPropagation()">
+  <span style="position:absolute;top:12px;right:18px;color:#fff;font-size:28px;cursor:pointer" onclick="closeLightbox()">×</span>
+</div>
+<div id="detail"><div class="box" id="detailBox"></div></div>
+</div>
+
+<!-- 创作者专用：快速丢入灵感弹窗（无需懂专业剪辑/风格字段） -->
+<div id="addModal" class="prop-modal creator-only" onclick="if(event.target===this)closeAddModal()">
+  <div class="prop-box">
+    <div class="modal-head">
+      <h2>➕ 丢个灵感（交给接入 MCP 的智能体拆解）</h2>
+      <button type="button" class="btn-ghost" onclick="closeAddModal()">关闭 ✕</button>
+    </div>
+    <p style="margin:0 0 12px;font-size:13px;color:#64748b">粘贴抖音/小红书/B站/X 等链接或分享口令，或上传图片/视频，写句大白话备注即可。这里只负责<b>加入待处理队列</b>；之后对接入 MCP 的智能体说「<b>把我丢个灵感的任务完成</b>」或「<b>灵感圣坛丢了灵感帮我处理</b>」，它会领取任务：能看完整视频就完整解读，不能就看前/中/尾 3 帧，判断 AI 生成、实拍还是虚实合成，并写好各模型复刻提示词和剪辑软件工作流。视频不永久保存，只留 3 帧 + 原链。</p>
+    <form id="addForm" class="modal-form" onsubmit="return addItem(event)">
+      <div style="display:flex;flex-direction:column;gap:10px">
+        <input name="url" placeholder="直接粘贴链接或分享文案（如抖音/小红书/图片/视频网址）">
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+          <span style="font-size:13px;color:#475569">或上传本地文件：</span>
+          <input type="file" name="file" style="width:auto;flex:1">
+        </div>
+        <textarea name="note" rows="2" placeholder="可选：用大白话写一句你想做什么（如：想给水果店拍这种感觉），不填也可直接保存"></textarea>
+      </div>
+      <details style="margin-top:12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px">
+        <summary style="cursor:pointer;font-size:13px;color:#475569;font-weight:600">高级选项（一般不用填，留空由 AI / 智能体自动补充）</summary>
+        <div class="form-grid" style="margin-top:10px">
+          <input name="title" placeholder="自定义标题（可留空）">
+          <input name="keywords" placeholder="关键词，逗号隔开（可留空）">
+          <select name="l1" id="addL1"><option value="">一层：自动识别</option></select>
+          <select name="l2" id="addL2"><option value="">二层行业：自动识别</option></select>
+          <select name="l3" id="addL3"><option value="">三层风格：自动识别</option></select>
+          <select name="source_kind"><option value="">素材来源：智能体判断</option><option value="ai_generated">AI 生成</option><option value="real_shot">实拍</option><option value="hybrid">虚实合成（实拍 + AI）</option></select>
+            <select name="creation_mode" id="planMode" onchange="togglePlan(this.value)">
+            <option value="">创作方案：智能体判断</option>
+            <option value="ai_recreate">AI 复刻</option>
+            <option value="video_edit">视频剪辑创作</option>
+          </select>
+        </div>
+        <div id="planAi" class="plan-sub" style="display:none">
+          视频模型：<input name="ai_model" list="aiModels" placeholder="如 即梦 / 可灵 / SD / Wan2.2">
+          <datalist id="aiModels"><option value="即梦"><option value="可灵"><option value="Muse"><option value="SD"><option value="Wan2.2"><option value="Sora"></datalist>
+        </div>
+        <div id="planEdit" class="plan-sub" style="display:none">
+          剪辑工具：<input name="edit_tool" list="editTools" placeholder="如 剪映 / PR / 喵兴影业 / Hypit">
+          <datalist id="editTools"><option value="剪映"><option value="PR"><option value="喵兴影业"><option value="Hypit"></datalist>
+          剪辑工作流：<input name="edit_workflow" placeholder="如 AI 配音+自动字幕+贴纸">
+        </div>
+        <textarea name="prompt" placeholder="如果原帖自带了提示词原文，可贴在这里（没有可留空）" rows="2"></textarea>
+      </details>
+      <div class="prop-actions">
+        <span id="addMsg" style="margin-right:auto;font-size:13px;color:#475569"></span>
+        <button type="button" class="btn-ghost" onclick="closeAddModal()">取消</button>
+        <button type="submit" class="btn-accent">加入待处理队列</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- 创作者专用：设置弹窗（外网中转域名 / 数据保存目录与远程存储 / 开机自启 / OTP 换绑） -->
+<div id="settingsModal" class="prop-modal creator-only">
+  <div class="prop-box">
+    <div class="modal-head">
+      <h2>⚙️ 工作台设置</h2>
+      <button type="button" class="btn-ghost" onclick="closeSettingsModal()">关闭 ✕</button>
+    </div>
+      <div class="settings-section">
+    <h3>🩺 全自动链路监控（磁盘 / API 额度 / 向量 / 代理 / 队列） <span id="monitorBadge" style="font-weight:500;font-size:12px;color:#64748b">加载中…</span></h3>
+    <div class="set-row">
+      <button type="button" class="set-btn primary" onclick="openMonitorModal()">📊 打开全链路监控面板</button>
+      <button type="button" class="set-btn" onclick="loadMonitorSummary()">刷新状态</button>
+    </div>
+  </div>
+<div class="settings-section">
+      <h3>🤖 AI 检索与拆解智能体（国内 / 美国主流模型 + 代理） <span id="aiBadge" style="font-weight:500;font-size:12px;color:#64748b">加载中…</span></h3>
+      <div id="aiConfigBox" style="font-size:13px;line-height:1.7"></div>
+    </div>
+    <div class="settings-section">
+      <h3>🎬 平台视频解析链路（抖音 / 小红书 / 快手 / X / B站 / YouTube） <span id="resolverBadge" style="font-weight:500;font-size:12px;color:#64748b">加载中…</span></h3>
+      <div id="resolverBox" style="font-size:13px;line-height:1.7"></div>
+    </div>
+    <div class="settings-section">
+      <h3>🔥 每日热门风向自动采集（开关 / 周期 / 采集平台） <span id="trendsCfgBadge" style="font-weight:500;font-size:12px;color:#64748b">加载中…</span></h3>
+      <div id="trendsCfgBox" style="font-size:13px;line-height:1.7"></div>
+    </div>
+    <div class="settings-section">
+      <h3>🌐 外网域名 &amp; 远程智能体对接（MCP / API） <span id="relayBadge" style="font-weight:500;font-size:12px;color:#64748b">加载中…</span></h3>
+      <div id="relayBox" style="font-size:13px;line-height:1.7"></div>
+    </div>
+    <div class="settings-section">
+      <h3>📡 MCP 连接状态与智能体操作日志 <span id="mcpStatusBadge" style="font-weight:500;font-size:12px;color:#64748b">加载中…</span></h3>
+      <div id="mcpStatusBox" style="font-size:13px;line-height:1.7"></div>
+    </div>
+    <div class="settings-section">
+      <h3>🧠 向量模型（语义检索 / 以文搜图 / 以图搜图） <span id="vectorBadge" style="font-weight:500;font-size:12px;color:#64748b">加载中…</span></h3>
+      <div id="vectorBox" style="font-size:13px;line-height:1.7"></div>
+    </div>
+    <div class="settings-section">
+      <h3>🎙️ 语音转写（拆配音文案用） <span id="asrBadge" style="font-weight:500;font-size:12px;color:#64748b">加载中…</span></h3>
+      <div id="asrBox" style="font-size:13px;line-height:1.7"></div>
+    </div>
+    <div class="settings-section">
+      <h3>💾 数据保存目录与远程存储（本地 / SMB / NFS / WebDAV）</h3>
+      <div id="storageBox" style="font-size:13px;line-height:1.7"></div>
+    </div>
+    <div class="settings-section">
+      <h3>🚀 本地运行 &amp; 开机自启</h3>
+      <div id="autostartBox" style="font-size:13px;line-height:1.7"></div>
+    </div>
+    <div class="settings-section">
+      <h3>🔐 创作者工作台密码（客户展厅隔离）</h3>
+      <div id="creatorPwdBox" style="font-size:13px;line-height:1.7"></div>
+    </div>
+    <div class="settings-section">
+      <h3>💼 系统配置备份与还原（仅配置，不含素材库）</h3>
+      <div id="backupBox" style="font-size:13px;line-height:1.7"></div>
+    </div>
+    <div class="settings-section" id="otpSettingsSection" style="display:none">
+      <h3>🔐 Docker OTP 安全换绑</h3>
+      <p style="font-size:13px;color:#64748b;margin:4px 0 8px">换绑流程：先点“开始换绑”验证旧 OTP，通过后扫新码、输新码确认，旧码立即作废。</p>
+      <button type="button" id="rebindBtn" class="btn-ghost" onclick="startRebind()">开始换绑 OTP</button> <span id="rebindMsg"></span>
+      <div id="rebindBody" style="margin-top:8px"></div>
+    </div>
+  </div>
+</div>
+
+<!-- 进入创作者工作台：密码验证 / 首次设置弹窗 -->
+<div id="creatorAuthModal" class="prop-modal" onclick="if(event.target===this)closeCreatorAuthModal()">
+  <div class="prop-box" style="max-width:440px">
+    <div class="modal-head">
+      <h2 id="creatorAuthTitle">🔐 进入创作者工作台</h2>
+      <button type="button" class="btn-ghost" onclick="closeCreatorAuthModal()">关闭 ✕</button>
+    </div>
+    <div id="creatorAuthBody" style="font-size:13px;line-height:1.7"></div>
+  </div>
+</div>
+
+
+
+<button id="cartFab" onclick="openProposalModal()">🛒 推广意向单 <span class="badge" id="cartCount">0</span></button>
+<div id="qrModal" class="qr-modal" onclick="if(event.target===this)this.style.display='none'">
+  <div class="qr-box">
+    <h3 style="margin:0 0 8px">📱 手机扫码看完整原片</h3>
+    <p style="font-size:12px;color:#64748b;margin:0 0 12px">微信/抖音/小红书扫一扫，直接看无损原视频</p>
+    <img id="qrImg" src="" style="width:220px;height:220px;border-radius:12px;border:1px solid #e2e8f0">
+    <div style="margin-top:14px"><button class="btn-ghost" onclick="document.getElementById('qrModal').style.display='none'">关闭</button></div>
+  </div>
+</div>
+<div id="propModal" class="prop-modal" onclick="if(event.target===this)closeProposalModal()">
+  <div class="prop-box">
+    <div class="modal-head">
+      <h2>📋 媒体推广意向单</h2>
+      <button class="btn-ghost" onclick="closeProposalModal()">关闭 ✕</button>
+    </div>
+    <p class="muted" style="margin:4px 0 10px">对每个选中的参考案例说明您的需求，并写上您会提供的素材文件名（例如：这个卡通图配 001.jpg，按我们店的橙子来复刻）。</p>
+    <div id="propItems"></div>
+    <div class="prop-grid">
+      <input id="pShop" placeholder="店铺 / 品牌名称（如：鲜果园）">
+      <select id="pIndustry"><option value="通用">行业：通用</option></select>
+      <select id="pPlatform"><option value="抖音同城团购 (9:16)">平台：抖音同城团购 (9:16)</option></select>
+      <input id="pContact" placeholder="联系方式 / 门店位置（可选）">
+    </div>
+    <textarea id="pSelling" rows="2" placeholder="核心卖点 / 活动福利（如：现摘现发、9.9 元秒杀、同城 30 分钟达）"></textarea>
+    <div class="prop-actions">
+      <span id="propDone" class="muted" style="margin-right:auto"></span>
+      <button class="btn-ghost" onclick="clearCart()">清空已选</button>
+      <button class="btn-accent" id="propSubmit" onclick="submitProposal()">✨ 提交意向单，生成确认单</button>
+    </div>
+    <div id="propOutput" class="prop-result" style="display:none">
+      <div class="out-head"><strong>📄 媒体推广方向确认单</strong>
+        <button class="btn-ghost sm" onclick="copyText('outBrief')">复制</button></div>
+      <pre id="outBrief"></pre>
+      <div id="outInternalWrap" class="creator-only" style="display:none">
+        <div class="out-head"><strong>🛠 对内执行包（逐条复刻提示词 + AI 操控剪辑/修图工作流）</strong>
+          <button class="btn-ghost sm" onclick="copyText('outInternal')">复制</button></div>
+        <div class="set-row">
+          <select id="regenModel"></select><select id="regenTool"></select>
+          <button class="btn-ghost sm" onclick="regenProposal()">换模型 / 软件重新生成</button>
+          <span id="propMode" class="muted"></span>
+        </div>
+        <pre id="outInternal"></pre>
+      </div>
+    </div>
+    <div class="creator-only">
+      <h3 style="margin:16px 0 6px">📂 历史意向单</h3>
+      <div id="propHistory"></div>
+    </div>
+  </div>
+</div>
+<div id="queueModal" class="prop-modal creator-only" onclick="if(event.target===this)closeQueueModal()">
+  <div class="prop-box">
+    <div class="modal-head">
+      <h2>🧩 丢个灵感 · 待智能体处理</h2>
+      <button class="btn-ghost" onclick="closeQueueModal()">关闭 ✕</button>
+    </div>
+    <div id="queueBox"></div>
+  </div>
+</div>
+<div id="mcpLogModal" class="prop-modal creator-only" onclick="if(event.target===this)closeMcpLogModal()">
+  <div class="prop-box log-box">
+    <div class="modal-head">
+      <h2>📡 MCP 智能体连接与操作日志</h2>
+      <button class="btn-ghost" onclick="closeMcpLogModal()">关闭 ✕</button>
+    </div>
+    <div class="log-tabs">
+      <button type="button" id="logTabLogs" class="on" onclick="switchLogTab('logs')">操作日志</button>
+      <button type="button" id="logTabAgents" onclick="switchLogTab('agents')">接入的智能体</button>
+      <span class="log-filters" id="logFilters">
+        <select id="logStatus" onchange="reloadMcpLogs()"><option value="">全部状态</option><option value="ok">成功</option><option value="error">失败</option><option value="unauthorized">未授权</option></select>
+        <select id="logAgent" onchange="reloadMcpLogs()"><option value="">全部智能体</option></select>
+        <input id="logQ" placeholder="搜索工具 / 参数 / IP" onkeydown="if(event.key==='Enter')reloadMcpLogs()">
+        <button type="button" class="btn-ghost sm" onclick="reloadMcpLogs()">搜索</button>
+      </span>
+    </div>
+    <div id="mcpLogScroll" class="log-scroll"></div>
+    <div class="log-foot"><span id="mcpLogCount" class="muted"></span>
+      <span><button type="button" class="btn-ghost sm" onclick="clearMcpStatus()">清空日志</button>
+      <button type="button" class="btn-ghost sm" onclick="reloadMcpLogs()">刷新</button></span></div>
+  </div>
+</div>
+<script src="app.js"></script>
+
+<!-- 全自动链路监控面板弹窗（v3.6） -->
+<div id="monitorModal" class="prop-modal creator-only" onclick="if(event.target===this)closeMonitorModal()">
+  <div class="prop-box log-box">
+    <div class="modal-head">
+      <h2>🩺 全自动链路监控面板</h2>
+      <button type="button" class="btn-ghost" onclick="closeMonitorModal()">关闭 ✕</button>
+    </div>
+    <div class="set-row" style="justify-content:space-between;background:#f8fafc;padding:10px 12px;border-radius:10px;border:1px solid #e2e8f0">
+      <div id="monOverall" style="font-size:13.5px;font-weight:700">加载中…</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="set-btn" onclick="runMonitorNow(false)">🔄 立即巡检</button>
+        <button type="button" class="set-btn primary" onclick="runMonitorNow(true)">⚡ 深度测速 & 额度探测</button>
+      </div>
+    </div>
+    <div class="set-row" style="margin:8px 0;font-size:12.5px">
+      <label><input type="checkbox" id="monEnabled"> 开启后台定时自动巡检</label>
+      <label>巡检间隔（分钟）<input id="monInterval" type="number" min="1" max="1440" class="set-input" style="width:76px"></label>
+      <label>磁盘预警线（MB）<input id="monDiskWarn" type="number" min="100" max="102400" class="set-input" style="width:92px"></label>
+      <label>TikHub月预算(¥,0不限)<input id="monTikhubBudget" type="number" min="0" step="1" class="set-input" style="width:78px"></label>
+      <button type="button" class="set-btn" onclick="saveMonitorConfig()">保存监控配置</button>
+      <span id="monCfgMsg" class="muted"></span>
+    </div>
+    <div id="monChecks" class="log-scroll" style="padding:10px;min-height:220px"></div>
+    <details style="margin-top:10px">
+      <summary style="cursor:pointer;font-size:13px;font-weight:700;color:#334155;display:flex;justify-content:space-between;align-items:center"><span>📜 最近异常告警记录</span><button type="button" class="set-btn" style="padding:2px 10px;font-size:12px" onclick="clearMonitorEvents(event)">🧹 清空日志</button></summary>
+      <div id="monEvents" style="max-height:180px;overflow:auto;margin-top:6px;font-size:12px;border:1px solid #e2e8f0;border-radius:8px;padding:8px;background:#fff"></div>
+    </details>
+  </div>
+</div>
+
+
+<!-- 每日热门风向弹窗（v3.7：客户只读每日缓存，创作者解锁刷新与自定义搜索） -->
+<div id="trendsModal" class="prop-modal" onclick="if(event.target===this)closeTrendsModal()">
+  <div class="prop-box log-box" style="max-width:1100px">
+    <div class="modal-head">
+      <h2>🔥 每日热门风向 <small id="trendsUpdated" class="muted" style="font-weight:500;font-size:12px"></small></h2>
+      <button type="button" class="btn-ghost" onclick="closeTrendsModal()">关闭 ✕</button>
+    </div>
+    <p class="muted" style="margin:0 0 8px">客户可按平台切换浏览已采集的热门参考并「+ 加入意向单」（仅读本地缓存，0 API 消耗）；创作者可刷新单平台或一键采集全部已选平台。</p>
+    <div id="trendsTabs" class="log-tabs" style="margin:0 0 8px"></div>
+    <div class="creator-only" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;margin-bottom:10px">
+      <div class="set-row" style="margin:0 0 6px">
+        <span style="font-weight:700;font-size:12.5px">🛠️ 创作者专属拉取：</span>
+        <select id="trPlatform" class="set-input" style="width:auto;min-width:130px" onchange="switchTrendPlatform(this.value)">
+          <option value="douyin">抖音热门</option>
+          <option value="xiaohongshu">小红书热门</option>
+          <option value="bilibili">B站热门</option>
+          <option value="tiktok">TikTok 热门</option>
+        </select>
+        <button type="button" class="set-btn primary" onclick="refreshDailyTrends()">🔄 刷新当前平台（约 $0.001）</button>
+        <button type="button" class="set-btn" onclick="refreshDailyTrends('all')">🌐 一键采集已选平台</button>
+      </div>
+      <div class="set-row" style="margin:0">
+        <input id="trKeyword" class="set-input" style="flex:1;min-width:220px" placeholder="创作者自定义关键词实时拉取（如：水果店团购、火锅探店，约 $0.01/次）" onkeydown="if(event.key==='Enter')searchCreatorTrends()">
+        <button type="button" class="set-btn" onclick="searchCreatorTrends()">🔍 自定义拉取</button>
+        <span id="trMsg" class="muted"></span>
+      </div>
+    </div>
+    <div id="trendsGrid" class="log-scroll" style="padding:12px;display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:14px;background:#f8fafc"></div>
+  </div>
+</div>
+
+<!-- 创作者专用：客户订单管理面板（v3.7：查看意向单、一键完结、历史订单检索） -->
+<div id="ordersModal" class="prop-modal creator-only" onclick="if(event.target===this)closeOrdersModal()">
+  <div class="prop-box log-box" style="max-width:1040px">
+    <div class="modal-head">
+      <h2>📋 客户意向单与历史订单管理</h2>
+      <button type="button" class="btn-ghost" onclick="closeOrdersModal()">关闭 ✕</button>
+    </div>
+    <div class="log-tabs">
+      <button type="button" id="ordTabActive" class="on" onclick="setOrderFilter('active')">待处理 / 制作中</button>
+      <button type="button" id="ordTabClosed" onclick="setOrderFilter('closed')">已完结订单</button>
+      <button type="button" id="ordTabAll" onclick="setOrderFilter('')">全部历史订单</button>
+      <span class="log-filters">
+        <input id="ordQ" placeholder="搜店铺名 / 联系方式 / 行业 / 案例 / 单号" style="min-width:230px" onkeydown="if(event.key==='Enter')loadOrders()">
+        <button type="button" class="btn-ghost sm" onclick="loadOrders()">搜索</button>
+        <button type="button" class="btn-ghost sm" onclick="loadOrders()">刷新</button>
+      </span>
+    </div>
+    <div id="ordersList" class="log-scroll" style="padding:10px"></div>
+    <div class="log-foot"><span id="ordersSummary" class="muted"></span></div>
+  </div>
+</div>
+
+</body></html>

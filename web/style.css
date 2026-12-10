@@ -260,3 +260,38 @@ pre.note{background:#fefce8;border-color:#fef08a}
 }
 
 #qrModal,.qr-modal{z-index:1150 !important;}
+
+/* === v3.7.13 ??????????????? === */
+#settingsModal > div {
+  max-width: 1220px !important;
+  width: 94vw !important;
+  background: #f1f5f9 !important;
+}
+#settingsModal .settings-grid {
+  display: grid !important;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 16px !important;
+  align-items: start !important;
+  padding: 16px !important;
+}
+#settingsModal .settings-card {
+  background: #ffffff !important;
+  border: 1px solid #e2e8f0 !important;
+  border-radius: 12px !important;
+  padding: 16px 18px !important;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05) !important;
+  margin: 0 !important;
+  min-width: 0 !important;
+}
+#settingsModal .settings-card > h3:first-child {
+  margin: 0 0 12px 0 !important;
+  padding-bottom: 10px !important;
+  border-bottom: 1px solid #f1f5f9 !important;
+  font-size: 15px !important;
+  color: #0f172a !important;
+}
+@media (max-width: 900px) {
+  #settingsModal .settings-grid {
+    grid-template-columns: 1fr !important;
+  }
+}
