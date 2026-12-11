@@ -204,6 +204,23 @@ def _is_creator_only_request(request: Request) -> bool:
     return False
 
 
+_SEARCH_PERM_MSG = {
+    "allow_ai_search": "✨ AI 搜索需要开通权限：请点页面顶部「微信认证」提交微信号，创作者审核并开通后即可使用（可先用上方关键词搜索）。",
+    "allow_image_search": "📷 以图搜图需要开通权限：请点页面顶部「微信认证」提交微信号，创作者审核并开通后即可使用。",
+}
+
+
+def _client_search_denied(request: Request, perm: str):
+    """客户（非创作者）使用 AI 搜索 / 以图搜图前检查权限；没开通返回 403，不调用大模型和向量服务。"""
+    if _is_creator_view(request):
+        return None
+    perms = _client_perms_of(request)
+    if perms.get(perm):
+        return None
+    return JSONResponse({"ok": False, "perm_required": perm, "error": _SEARCH_PERM_MSG[perm], "_client_perms": perms},
+                        status_code=403)
+
+
 def _sanitize_for_client(item: dict, perms: dict | None = None) -> dict:
     """客户视图裁切：统一交给 clients.client_view（访客最小权限；已审核客户按 perms 保留实拍方案 / AI 提示词；
     剪辑工作流与内部路径一律删除）。perms 不传按访客处理。"""
@@ -735,11 +752,14 @@ def _image_hits_payload(request: Request, hits: list[dict]) -> list[dict]:
 
 @app.post("/api/image-search")
 async def image_search(request: Request, file: UploadFile | None = File(default=None)):
-    from .vector_memory import clip_available, search_images_by_image, search_images_by_text
+    from .vector_memory import clip_available, image_index_count, search_images_by_image, search_images_by_text
+    denied = _client_search_denied(request, "allow_image_search")
+    if denied:
+        return denied
     if not _is_creator_view(request) and not _rate_ok("image-search", _client_ip(request), 60):
         return JSONResponse({"ok": False, "error": "搜索太频繁了，请稍后再试"}, status_code=429)
     if not clip_available():
-        return JSONResponse({"ok": False, "error": "图文向量服务未配置或暂时不可用（创作者可在设置 → 向量模型里配置）"}, status_code=503)
+        return JSONResponse({"ok": False, "error": "图文向量服务未配置或暂时不可用（创作者可在设置 → 向量模型里配置并点“测试连接”）"}, status_code=503)
     text = ""
     data = b""
     if file is not None:
@@ -750,19 +770,38 @@ async def image_search(request: Request, file: UploadFile | None = File(default=
         text = str(body.get("text") or "").strip()[:200]
         if body.get("image_base64"):
             raw = str(body["image_base64"])
-            data = base64.b64decode(raw.split(",", 1)[1] if raw.startswith("data:") else raw)
+            try:
+                data = base64.b64decode(raw.split(",", 1)[1] if raw.startswith("data:") else raw)
+            except Exception:
+                return JSONResponse({"ok": False, "error": "图片数据不是有效的 base64"}, status_code=400)
     if len(data) > 15 * 1024 * 1024:
         return JSONResponse({"ok": False, "error": "图片太大（上限 15MB）"}, status_code=400)
+    if not data and not text:
+        return JSONResponse({"ok": False, "error": "请上传图片或输入文字"}, status_code=400)
+    if data:
+        try:
+            import io as _io
+            from PIL import Image as _Image
+            with _Image.open(_io.BytesIO(data)) as _im:
+                _im.verify()
+        except Exception:
+            return JSONResponse({"ok": False, "error": "无法识别这张图片（支持 JPG / PNG / WebP / GIF / BMP；苹果 HEIC 请先截图或转成 JPG）"}, status_code=400)
+    indexed = await run_in_threadpool(image_index_count)
+    perms = None if _is_creator_view(request) else _client_perms_of(request)
+    base = {"mode": "以图搜图" if data else "以文搜图", "indexed_items": indexed}
+    if perms is not None:
+        base["_client_perms"] = perms
+    if indexed == 0:
+        hint = ("素材库还没有建好画面向量：请在 设置 → 🧠 向量模型 点“仅重建索引”，等图片向量数量增长后再搜" if perms is None
+                else "案例库的画面索引还在准备中，请稍后再试")
+        return {"ok": True, **base, "recommendations": [], "hint": hint}
     if data:
         hits = await run_in_threadpool(search_images_by_image, data, 12)
-    elif text:
-        hits = await run_in_threadpool(search_images_by_text, text, 12)
     else:
-        return JSONResponse({"ok": False, "error": "请上传图片或输入文字"}, status_code=400)
-    out = {"ok": True, "mode": "以图搜图" if data else "以文搜图", "recommendations": _image_hits_payload(request, hits)}
-    if not _is_creator_view(request):
-        out["_client_perms"] = _client_perms_of(request)
-    return out
+        hits = await run_in_threadpool(search_images_by_text, text, 12)
+    if not hits and not clip_available():
+        return JSONResponse({"ok": False, "error": "图文向量服务刚才没有响应（可能正忙或重启中），请稍后再试"}, status_code=503)
+    return {"ok": True, **base, "recommendations": _image_hits_payload(request, hits)}
 
 
 @app.get("/api/items/{item_id}/similar")
@@ -1030,6 +1069,9 @@ async def ai_search(request: Request):
     query = str(body.get("query") or "").strip()[:500]
     if not query:
         return JSONResponse({"ok": False, "error": "请先输入需求"}, status_code=400)
+    denied = _client_search_denied(request, "allow_ai_search")
+    if denied:
+        return denied
     is_creator = _is_creator_view(request)
     stage = "fast" if str(body.get("stage") or "").lower() == "fast" else "full"
     # 快速阶段不调用大模型，单独放宽限流；完整阶段（会调用大模型）按原规则限流

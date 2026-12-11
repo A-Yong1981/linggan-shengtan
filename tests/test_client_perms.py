@@ -121,6 +121,47 @@ def main():
     assert all(i["id"] != "ghost-no-media" for i in TestClient(app).get("/api/items", headers=H).json()["items"])
     print("6b. 无画面素材不进客户展厅 通过")
 
+    # 6c. AI 搜索 / 以图搜图：客户需开通权限（未开通 403，不调用大模型 / 向量服务）
+    import io as _io
+    from app import vector_memory as vm
+    buf = _io.BytesIO(); Image.new("RGB", (64, 64), (240, 160, 30)).save(buf, "PNG"); png = buf.getvalue()
+    def ai(headers): return TestClient(app).post("/api/ai-search", json={"query": "推门进店", "stage": "fast"}, headers=headers)
+    def img(headers, data=png): return TestClient(app).post("/api/image-search", files={"file": ("q.png", data, "image/png")}, headers=headers)
+    G = {**EXTERNAL, "X-View-Mode": "client"}
+    for hd in (G, H):   # 访客、已审核但未开通
+        r1, r2 = ai(hd), img(hd)
+        assert r1.status_code == 403 and r1.json()["perm_required"] == "allow_ai_search", r1.text
+        assert r2.status_code == 403 and r2.json()["perm_required"] == "allow_image_search", r2.text
+    assert creator.post("/api/ai-search", json={"query": "推门进店", "stage": "fast"}).status_code == 200
+    assert creator.post(f"/api/clients/{cid}/review", json={"perms": {"allow_ai_search": True, "allow_image_search": True}}).json()["ok"]
+    me = TestClient(app).get("/api/client/me", headers=H).json()["perms"]
+    assert me["allow_ai_search"] and me["allow_image_search"], me
+    r1 = ai(H)
+    assert r1.status_code == 200 and all("edit_workflows" not in x for x in r1.json()["recommendations"]), r1.text
+    assert img(H).status_code == 503   # 已开通，但本测试没配图文向量服务
+    # 模拟图文向量服务，校验以图搜图链路
+    orig = (vm.clip_available, vm.image_index_count, vm.search_images_by_image)
+    vm.clip_available = lambda: True
+    vm.image_index_count = lambda: 0
+    r = img(H); assert r.status_code == 200 and r.json()["recommendations"] == [] and r.json()["hint"], r.text
+    vm.image_index_count = lambda: 1
+    vm.search_images_by_image = lambda data, k=12, exclude_item="": [{"item_id": iid, "frame": "image", "similarity": 0.91}]
+    r = img(H).json()
+    assert r["ok"] and r["recommendations"][0]["id"] == iid and "edit_workflows" not in r["recommendations"][0], r
+    assert img(H, b"not-an-image").status_code == 400
+    vm.clip_available, vm.image_index_count, vm.search_images_by_image = orig
+    # 关掉“入库时生成图片向量”也不影响以图搜图的查询图
+    from app.settings import save_settings
+    save_settings({"vector": {"clip_url": "http://clip.test", "image_enabled": False}})
+    class _R:
+        status_code = 200
+        def json(self): return {"embedding": [1.0] + [0.0] * 511}
+    _post0 = vm._post; vm._post = lambda url, timeout, **kw: _R()
+    assert vm.clip_embed_image(png) is None and vm.clip_embed_image(png, for_query=True), "查询图不应受 image_enabled 影响"
+    vm._post = _post0
+    save_settings({"vector": {"clip_url": "", "image_enabled": True}})
+    print("6c. AI 搜索 / 以图搜图 未开通 403、开通后可用 + 以图搜图链路（空索引提示 / 结果脱敏 / 坏图 400 / 开关不挡查询） 通过")
+
     # 7. 创作者视图不受影响
     full = creator.get(f"/api/items/{iid}").json()
     assert full.get("edit_workflows") and full.get("user_note") and "_client_perms" not in full

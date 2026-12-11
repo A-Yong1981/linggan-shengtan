@@ -1,4 +1,4 @@
-// 灵感圣坛 v3.8.5：默认全部展示 + 客户端手机竖屏预览 + 微信客户审核与分级权限（设置标签页由 app.js 统一生成）
+// 灵感圣坛 v3.8.7：默认全部展示 + 客户端手机竖屏预览 + 微信客户审核与分级权限（设置标签页由 app.js 统一生成）
 (function () {
   const LS_TOKEN = 'lg_client_token';
   const LS_PORTRAIT = 'lg_mobile_portrait';
@@ -113,6 +113,8 @@
             <div class="client-admin-perms">
               <label><input type="checkbox" ${p.allow_shooting ? 'checked' : ''} onchange="window.__lgTogglePerm('${c.id}','allow_shooting',this.checked)"> 开放「实拍拍摄方案」</label>
               <label><input type="checkbox" ${p.allow_ai_prompts ? 'checked' : ''} onchange="window.__lgTogglePerm('${c.id}','allow_ai_prompts',this.checked)"> 开放「AI视频/图片提示词」</label>
+              <label title="大白话搜索会调用大模型，消耗 token"><input type="checkbox" ${p.allow_ai_search ? 'checked' : ''} onchange="window.__lgTogglePerm('${c.id}','allow_ai_search',this.checked)"> 开放「✨ AI 搜索」</label>
+              <label title="以图搜图会占用图文向量服务"><input type="checkbox" ${p.allow_image_search ? 'checked' : ''} onchange="window.__lgTogglePerm('${c.id}','allow_image_search',this.checked)"> 开放「📷 以图搜图」</label>
               <span style="color:#94a3b8">🔒 剪辑工作流：永久锁定不开放</span>
             </div>
           </div>`;
@@ -218,10 +220,49 @@
     };
   }
 
+  // 客户端：AI 搜索 / 以图搜图按权限上锁（后端同样校验，这里只是提前提示，不发请求、不消耗 token）
+  const GATE = [
+    { perm: 'allow_ai_search', fn: 'aiSearch', sel: '.ai button[onclick^="aiSearch"]',
+      msg: '✨ AI 搜索需要开通权限：点页面顶部「微信认证」提交微信号，创作者审核并开通后即可使用。现在可以先用上方的关键词搜索。' },
+    { perm: 'allow_image_search', fn: 'pickSearchImage', sel: '.ai .btn-img-search',
+      msg: '📷 以图搜图需要开通权限：点页面顶部「微信认证」提交微信号，创作者审核并开通后即可使用。' },
+  ];
+  function gateAllowed(perm) {
+    if (isCreatorMode()) return true;
+    return !!(window.__LG_CLIENT_PERMS__ || {})[perm];
+  }
+  function showGateMsg(msg) {
+    const box = document.getElementById('aiResult');
+    if (!box) { alert(msg); return; }
+    box.style.display = 'block';
+    box.innerHTML = `<div class="gate-msg">🔒 ${msg} <button type="button" class="cab-btn" onclick="document.getElementById('clientApplyModal')?.classList.add('open')">微信认证</button></div>`;
+  }
+  GATE.forEach(g => {
+    const orig = window[g.fn];
+    if (typeof orig !== 'function' || orig.__lgGated) return;
+    const wrapped = function (...args) {
+      if (!gateAllowed(g.perm)) { showGateMsg(g.msg); return; }
+      return orig.apply(this, args);
+    };
+    wrapped.__lgGated = true;
+    window[g.fn] = wrapped;
+  });
+  function syncSearchGate() {
+    GATE.forEach(g => {
+      const btn = document.querySelector(g.sel);
+      if (!btn) return;
+      const ok = gateAllowed(g.perm);
+      btn.classList.toggle('gate-locked', !ok);
+      if (!btn.dataset.titleOrig) btn.dataset.titleOrig = btn.title || '';
+      btn.title = ok ? btn.dataset.titleOrig : '需要创作者开通权限后才能使用';
+    });
+  }
+
   async function syncClientAuthBar() {
     let bar = document.getElementById('clientAuthBar');
     if (isCreatorMode()) {
       if (bar) bar.style.display = 'none';
+      syncSearchGate();
       return;
     }
     ensureApplyModal();
@@ -237,7 +278,8 @@
     try {
       const r = await fetch('/api/client/me', { headers: token ? { 'X-Client-Token': token } : {} });
       const d = await r.json();
-      window.__LG_CLIENT_PERMS__ = d.perms || { allow_ai_prompts: false, allow_shooting: false, allow_edit_workflows: false };
+      window.__LG_CLIENT_PERMS__ = d.perms || { allow_ai_prompts: false, allow_shooting: false, allow_ai_search: false, allow_image_search: false, allow_edit_workflows: false };
+      syncSearchGate();
       if (d.status === 'approved') {
         const p = window.__LG_CLIENT_PERMS__;
         bar.innerHTML = `
@@ -246,6 +288,8 @@
             <div class="cab-badges">
               <span class="cab-badge ${p.allow_shooting ? '' : 'locked'}">${p.allow_shooting ? '✅ 实拍拍摄方案' : '🔒 实拍方案未开放'}</span>
               <span class="cab-badge ${p.allow_ai_prompts ? '' : 'locked'}">${p.allow_ai_prompts ? '✅ AI生成提示词' : '🔒 AI提示词未开放'}</span>
+              <span class="cab-badge ${p.allow_ai_search ? '' : 'locked'}">${p.allow_ai_search ? '✅ AI 搜索' : '🔒 AI 搜索未开放'}</span>
+              <span class="cab-badge ${p.allow_image_search ? '' : 'locked'}">${p.allow_image_search ? '✅ 以图搜图' : '🔒 以图搜图未开放'}</span>
               <span class="cab-badge locked">🔒 剪辑工作流(仅内部)</span>
             </div>
           </div>`;
@@ -258,7 +302,7 @@
           <div><b>👋 欢迎浏览灵感库</b>（认证微信号后可查看专属拍摄方案）</div>
           <button type="button" class="cab-btn" onclick="document.getElementById('clientApplyModal').classList.add('open')">微信认证</button>`;
       }
-    } catch (e) {}
+    } catch (e) { syncSearchGate(); }
   }
 
   function refreshAll() {

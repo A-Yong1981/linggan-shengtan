@@ -284,10 +284,11 @@ def _image_b64(src) -> str:
     return base64.b64encode(buf.getvalue()).decode()
 
 
-def clip_embed_image(src) -> list[float] | None:
+def clip_embed_image(src, for_query: bool = False) -> list[float] | None:
+    """for_query=True：以图搜图的查询图。image_enabled 只控制“入库时是否给素材建图片向量”，不能挡住搜索。"""
     cfg = vector_cfg()
     url = cfg["clip_url"]
-    if not url or _is_down(url) or not cfg["image_enabled"]:
+    if not url or _is_down(url) or (not cfg["image_enabled"] and not for_query):
         return None
     try:
         b64 = _image_b64(src)
@@ -586,8 +587,20 @@ def search_images_by_text(text: str, k: int = 12) -> list[dict]:
 
 def search_images_by_image(src, k: int = 12, exclude_item: str = "") -> list[dict]:
     """以图搜图：上传图片（字节或路径）→ 相似画面。"""
-    v = clip_embed_image(src)
+    v = clip_embed_image(src, for_query=True)
     return _image_rank(v, k, exclude=exclude_item) if v else []
+
+
+def image_index_count() -> int:
+    """当前图文向量服务下已建好画面向量的素材数（0 = 以图搜图必然搜不到，需要重建索引）。"""
+    conn = db.connect()
+    try:
+        return int(conn.execute("SELECT COUNT(DISTINCT item_id) FROM image_vectors WHERE backend=?",
+                                (clip_backend(),)).fetchone()[0])
+    except Exception:
+        return 0
+    finally:
+        conn.close()
 
 
 def similar_items(item_id: str, k: int = 8) -> list[dict]:

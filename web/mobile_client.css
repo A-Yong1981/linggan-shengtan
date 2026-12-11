@@ -95,3 +95,8 @@ body.mobile-portrait-preview #filterPanel {
   overflow-x: auto !important;
   padding: 6px 10px !important;
 }
+
+/* v3.8.7 客户端 AI 搜索 / 以图搜图未开通时上锁 */
+.ai button.gate-locked{opacity:.6;filter:grayscale(.5)}
+.ai button.gate-locked::after{content:" 🔒"}
+.gate-msg{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px;border:1px dashed #fdba74;background:#fff7ed;border-radius:10px;color:#9a3412;font-size:13px}

@@ -21,6 +21,8 @@ from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse
 
 router = APIRouter()
+GUEST_PERMS = {"allow_ai_prompts": False, "allow_shooting": False, "allow_ai_search": False,
+               "allow_image_search": False, "allow_edit_workflows": False}
 _LOCK = threading.Lock()
 
 
@@ -79,6 +81,8 @@ def _normalize_perms(perms: dict[str, Any] | None) -> dict[str, bool]:
     return {
         "allow_ai_prompts": bool(p.get("allow_ai_prompts", False)),
         "allow_shooting": bool(p.get("allow_shooting", True)),
+        "allow_ai_search": bool(p.get("allow_ai_search", False)),        # ✨ 大白话 AI 搜索（消耗大模型 token）
+        "allow_image_search": bool(p.get("allow_image_search", False)),  # 📷 以图搜图（占用图文向量服务算力）
         "allow_edit_workflows": False,  # 永久锁定：剪辑工作流绝不对客户开放
     }
 
@@ -102,7 +106,6 @@ def _get_client_token(request: Request) -> str:
     ).strip()
 
 
-GUEST_PERMS = {"allow_ai_prompts": False, "allow_shooting": False, "allow_edit_workflows": False}
 
 # 无论什么权限都对客户物理删除的字段：剪辑工作流、内部路径、内部状态与创作者备注
 ALWAYS_HIDDEN = ("edit_workflows", "edit_workflow", "edit_tool", "abs_path", "original_path", "original_url", "rel_path",
@@ -195,7 +198,7 @@ async def client_apply(request: Request):
                 "ok": True,
                 "status": existing.get("status", "pending"),
                 "token": existing.get("token", "") if approved else "",
-                "perms": _normalize_perms(existing.get("perms")) if approved else {"allow_ai_prompts": False, "allow_shooting": False, "allow_edit_workflows": False},
+                "perms": _normalize_perms(existing.get("perms")) if approved else dict(GUEST_PERMS),
                 "message": "已审核通过，欢迎使用" if approved else "您的申请已提交，请等待创作者审核通过",
             })
             if approved and existing.get("token"):
@@ -238,14 +241,14 @@ async def client_me(request: Request):
         return {
             "ok": True,
             "status": "guest",
-            "perms": {"allow_ai_prompts": False, "allow_shooting": False, "allow_edit_workflows": False},
+            "perms": dict(GUEST_PERMS),
         }
     c = _find_by_token(token)
     if not c:
         return {
             "ok": True,
             "status": "guest",
-            "perms": {"allow_ai_prompts": False, "allow_shooting": False, "allow_edit_workflows": False},
+            "perms": dict(GUEST_PERMS),
         }
     approved = c.get("status") == "approved"
     return {
@@ -253,7 +256,7 @@ async def client_me(request: Request):
         "status": c.get("status", "pending"),
         "wechat_id": c.get("wechat_id", ""),
         "nickname": c.get("nickname", ""),
-        "perms": _normalize_perms(c.get("perms")) if approved else {"allow_ai_prompts": False, "allow_shooting": False, "allow_edit_workflows": False},
+        "perms": _normalize_perms(c.get("perms")) if approved else dict(GUEST_PERMS),
     }
 
 
@@ -292,7 +295,7 @@ async def client_wx_login(request: Request):
             "status": c.get("status", "pending"),
             "token": c.get("token", "") if approved else "",
             "nickname": c.get("nickname", ""),
-            "perms": _normalize_perms(c.get("perms")) if approved else {"allow_ai_prompts": False, "allow_shooting": False, "allow_edit_workflows": False},
+            "perms": _normalize_perms(c.get("perms")) if approved else dict(GUEST_PERMS),
         }
 
 
@@ -323,10 +326,9 @@ async def admin_review_client(client_id: str, request: Request):
             target["status"] = body["status"]
         if isinstance(body.get("perms"), dict):
             cur = _normalize_perms(target.get("perms"))
-            if "allow_ai_prompts" in body["perms"]:
-                cur["allow_ai_prompts"] = bool(body["perms"]["allow_ai_prompts"])
-            if "allow_shooting" in body["perms"]:
-                cur["allow_shooting"] = bool(body["perms"]["allow_shooting"])
+            for k in ("allow_ai_prompts", "allow_shooting", "allow_ai_search", "allow_image_search"):
+                if k in body["perms"]:
+                    cur[k] = bool(body["perms"][k])
             cur["allow_edit_workflows"] = False
             target["perms"] = cur
         if "note" in body:

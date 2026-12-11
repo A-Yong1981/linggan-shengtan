@@ -1308,6 +1308,7 @@ async function imageSearch(input){
     const r = await fetch('/api/image-search', {method:'POST', body: fd});
     const d = await r.json();
     if(!d.ok){ box.innerHTML = escHtml(d.error || '没找到相似案例'); return; }
+    if(d.hint && !(d.recommendations||[]).length){ box.innerHTML = `<p class="muted">🖼️ ${escHtml(d.hint)}</p>`; return; }
     renderSearchResults(d, '🖼️ 画面相似的案例');
   }catch(e){ box.innerHTML = '搜索失败：' + escHtml(e?.message || e); }
   finally{ input.value = ''; }
