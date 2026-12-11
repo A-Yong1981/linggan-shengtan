@@ -81,6 +81,15 @@ def _scene_times(video_path: Path, threshold: float = 0.30, timeout: int = 180) 
     return [float(m.group(1)) for m in re.finditer(r"pts_time:([0-9.]+)", p.stderr or "")]
 
 
+def keyframe_budget(duration: float) -> int:
+    """关键帧张数：约每 10 秒一张，最少 6 张、最多 30 张（105 秒≈10 张，238 秒≈24 张，401 秒=30 张）。"""
+    try:
+        d = float(duration or 0)
+    except Exception:
+        d = 0
+    return max(6, min(30, int(round(d / 10))))
+
+
 def extract_keyframes(video_path: Path, out_dir: Path, duration: float = 0, min_n: int = 6, max_n: int = 12) -> list[dict]:
     """按镜头切换多抽关键帧（让智能体看清镜头节奏、字幕和贴纸出现的时间）。
 

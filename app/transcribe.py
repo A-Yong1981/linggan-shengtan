@@ -99,14 +99,36 @@ def asr_cfg(override: dict | None = None) -> dict:
     }
 
 
+def _download_proxy_fallback() -> str:
+    """视频解析里配置的国外下载代理（设置 → 🎬 视频解析）。"""
+    try:
+        return str((load_settings().get("resolver") or {}).get("download_proxy") or os.environ.get("LINGGAN_DOWNLOAD_PROXY") or "").strip()
+    except Exception:
+        return ""
+
+
+def _needs_foreign_proxy(c: dict) -> bool:
+    u = str(c.get("url") or "").lower()
+    return bool(_platform_meta(c.get("platform") or "").get("needs_proxy_hint")) or "groq.com" in u or "openai.com" in u
+
+
 def _asr_proxies(c: dict) -> dict | None:
+    """direct=直连；custom=自定义代理；system=跟随系统。
+    国外接口（Groq / OpenAI）在“跟随系统”但系统没设代理时（NAS Docker 常见），自动复用视频解析的国外下载代理；
+    国内接口（硅基流动等）“跟随系统”时强制直连，避免被代理套一层导致 SSL 握手失败。"""
     mode = c.get("proxy_mode", "system")
     if mode == "none":
         return {"http": None, "https": None}
     if mode == "custom" and c.get("proxy_url"):
         p = c["proxy_url"]
         return {"http": p, "https": p}
-    return None
+    if _needs_foreign_proxy(c):
+        env_has = any(os.environ.get(k) for k in ("HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"))
+        dp = _download_proxy_fallback()
+        if not env_has and dp:
+            return {"http": dp, "https": dp}
+        return None
+    return {"http": None, "https": None}
 
 
 def _models_url_of(c: dict) -> str:
@@ -241,7 +263,7 @@ def _faster_whisper(wav: Path, c: dict) -> list[dict]:
 def _log_asr_error(message: str) -> None:
     try:
         from .monitor import _append_event
-        _append_event("error", "????", message)
+        _append_event("error", "语音转写", message)
     except Exception:
         pass
 
@@ -266,8 +288,10 @@ def transcribe_video(video_path: Path, duration: float = 0) -> dict:
             return {"ok": True, "engine": eng, "segments": [], "text": "", "note": "没识别到人声（可能是纯音乐 / 环境声）"}
         return {"ok": True, "engine": eng, "segments": segs[:400], "text": text[:8000], "note": ""}
     except Exception as e:
-        _log_asr_error(f"?????{video_path.name}??{e}")
-        return {"ok": False, "engine": eng, "segments": [], "text": "", "note": f"转写失败：{type(e).__name__}: {str(e)[:200]}"}
+        import re as _re
+        msg = _re.sub(r"(\w+://)[^@/\s]+@", r"\1***@", str(e))   # 错误信息里的代理账号密码打码
+        _log_asr_error(f"语音转写失败（{video_path.name}）：{msg[:300]}")
+        return {"ok": False, "engine": eng, "segments": [], "text": "", "note": f"转写失败：{type(e).__name__}: {msg[:200]}"}
     finally:
         wav.unlink(missing_ok=True)
 

@@ -852,7 +852,9 @@ def list_items(request: Request, q: str = "", media_type: str = "", l1: str = ""
     if is_creator:
         return {"items": [_with_urls(it, relay) for it in rows], "public_url": relay["public_url"],
                 "pending_count": len(list_pending(500))}
+    from .ingest import has_visual as _has_visual
     perms = _client_perms_of(request)
+    rows = [it for it in rows if _has_visual(it)]   # 没有画面的素材不进客户展厅
     return {"items": [_sanitize_for_client(_with_urls(it, relay), perms) for it in rows], "public_url": "",
             "pending_count": 0, "_client_perms": perms}
 
@@ -1036,8 +1038,9 @@ async def ai_search(request: Request):
     r = await run_in_threadpool(recommend, query, "done")
     recs = [_with_urls(it, relay) for it in r["recommendations"]]
     if not is_creator:
+        from .ingest import has_visual as _has_visual
         perms = _client_perms_of(request)
-        recs = [{**_sanitize_for_client(it, perms), "reason": it.get("reason", "")} for it in recs]
+        recs = [{**_sanitize_for_client(it, perms), "reason": it.get("reason", "")} for it in recs if _has_visual(it)]
         return {"ok": True, "query": query, "mode": r["mode"], "recommendations": recs, "_client_perms": perms}
     return {"ok": True, "query": query, "parsed": r["parsed"], "mode": r["mode"],
             "public_url": relay["public_url"], "recommendations": recs, "suggestion": r["suggestion"]}

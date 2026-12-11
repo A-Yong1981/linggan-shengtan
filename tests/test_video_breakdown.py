@@ -171,7 +171,16 @@ def main():
     assert any("github.com/hypit-ai/hypit" in l["url"] for l in hy["skills_mcp"]["links"])
     assert "https://github.com/hypit-ai/hypit" in wf2 and "D:\\" not in wf2
     print("7. 剪辑软件库不含本机路径，Skills / MCP 指向 GitHub / 官网 通过")
-    print("全部 7 组通过")
+    # ---------- 8. 无画面素材不能完成 + 关键帧按时长 ----------
+    q = ingest.create_drop_task(url="https://www.tiktok.com/@x/video/123", meta={})
+    rr = ingest.complete_item(q["id"], {"source_kind": "real_shot", "content_type": "event", "accept_incomplete": True,
+                                        "analysis_error": "下载 500"})
+    cur = db.get_item(q["id"])
+    assert rr["ok"] is False and rr.get("no_media") and cur["analysis_status"] == "failed", rr
+    assert "下载 500" in cur["analysis_error"] and q["id"] in [x["id"] for x in ingest.list_pending(500)]
+    assert [frames.keyframe_budget(x) for x in (6, 105, 238, 401, 3600)] == [6, 10, 24, 30, 30]
+    print("8. 无画面素材 accept_incomplete 也不能完成（留在待处理）+ 关键帧约每 10 秒一张（6–30） 通过")
+    print("全部 8 组通过")
 
 
 if __name__ == "__main__":

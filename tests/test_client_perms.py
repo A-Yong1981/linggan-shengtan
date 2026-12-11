@@ -112,6 +112,15 @@ def main():
     assert next(c for c in creator.get("/api/clients").json()["clients"] if c["id"] == cid)["nickname"] == "王总-水果店"
     print("6. 无令牌 / 伪造令牌 / 冒用微信号 均拿不到授权字段 通过")
 
+    # 6b. 被强制完成的无画面旧素材不进客户展厅
+    from app import db as _db
+    ghost = dict(_db.get_item(iid)); ghost["id"] = "ghost-no-media"
+    for k in ("frame_start", "frame_middle", "frame_end", "preview_path", "original_path"):
+        ghost[k] = ""
+    ingest.save_item(ghost)
+    assert all(i["id"] != "ghost-no-media" for i in TestClient(app).get("/api/items", headers=H).json()["items"])
+    print("6b. 无画面素材不进客户展厅 通过")
+
     # 7. 创作者视图不受影响
     full = creator.get(f"/api/items/{iid}").json()
     assert full.get("edit_workflows") and full.get("user_note") and "_client_perms" not in full

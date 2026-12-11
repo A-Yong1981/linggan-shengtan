@@ -25,7 +25,7 @@ from PIL import Image
 
 from . import db
 from .config import ensure_dirs, get_data_dir, get_library_dir
-from .frames import FFmpegMissing, extract_frames, extract_keyframes
+from .frames import FFmpegMissing, extract_frames, extract_keyframes, keyframe_budget
 from .library import (CLASSIFY_RULE, CONTENT_TYPE_RULE, align_l1_kind, apply_prompt_rules, breakdown_gaps,
                       normalize_content_type, normalize_source_kind, required_outputs)
 from .resolver import download_with_ytdlp, extract_clean_url, proxies_for_download_url, resolve_url
@@ -334,7 +334,9 @@ def _enrich_video(item: dict, src: Path, d: Path) -> None:
     slots = dict(item.get("analysis_slots") or {}) if isinstance(item.get("analysis_slots"), dict) else {}
     if os.environ.get("LINGGAN_KEYFRAMES", "1") != "0":
         try:
-            kfs = extract_keyframes(src, d, duration=float(item.get("duration") or 0))
+            dur = float(item.get("duration") or 0)
+            n = keyframe_budget(dur)
+            kfs = extract_keyframes(src, d, duration=dur, min_n=n, max_n=max(12, n))
             slots["keyframes"] = [{"t": k["t"], "path": _rel(Path(k["path"])), "kind": k["kind"]} for k in kfs]
             slots.pop("keyframes_error", None)
         except Exception as e:
@@ -922,6 +924,14 @@ def _apply_fields(item: dict, data: dict, actor: str = "agent") -> dict:
     return align_l1_kind(item)
 
 
+VISUAL_KEYS = ("frame_start", "frame_middle", "frame_end", "preview_path", "original_path")
+
+
+def has_visual(item: dict) -> bool:
+    """素材是否有任何可展示的画面（3 帧 / 预览图 / 原图）。"""
+    return any(str((item or {}).get(k) or "").strip() for k in VISUAL_KEYS)
+
+
 def complete_item(item_id: str, data: dict, temp_video_token: str = "") -> dict:
     item = db.get_item(item_id)
     if not item:
@@ -932,9 +942,21 @@ def complete_item(item_id: str, data: dict, temp_video_token: str = "") -> dict:
         item["analysis_mode"] = str(data["analysis_mode"])
     if (item.get("title") or "") == "待智能体拆解" and item.get("theme"):
         item["title"] = item["theme"][:30]
+    if not has_visual(item):
+        # 下载失败、一张画面都没有：不允许完成（accept_incomplete 也不行），否则客户展厅会出现空卡片。
+        # 保持“失败”留在待处理队列，修好下载后在工作台点「重新排队」重新处理。
+        why = "没有任何画面（视频 / 图片下载失败），不能完成入库：请修好下载通道后在工作台「🧩 待处理」里点「重新排队」"
+        prev = str(item.get("analysis_error") or "").strip()
+        item["analysis_status"] = "failed"
+        item["analysis_error"] = why + (("\n" + prev) if prev and why not in prev else "")
+        if temp_video_token:
+            cleanup_temp_video(temp_video_token)
+        saved = save_item(item)
+        return {"ok": False, "no_media": True, "item": saved,
+                "error": why + "。不要强制完成，向用户报告失败原因（analysis_error 里的解析记录）即可。"}
     gaps = list(breakdown_gaps(item) or [])
     if not (item.get("recreate_prompts") or {}) and not any("recreate_prompts" in g for g in gaps):
-        gaps.append("recreate_prompts?AI ?????????? required_outputs ???")
+        gaps.append("recreate_prompts（AI 复刻提示词：按 required_outputs 里的模型逐个写）")
     accept = str(data.get("accept_incomplete") or "").strip().lower() in ("1", "true", "yes", "是")
     slots = dict(item.get("analysis_slots") or {}) if isinstance(item.get("analysis_slots"), dict) else {}
     if gaps and not accept:
