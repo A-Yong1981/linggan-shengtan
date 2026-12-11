@@ -6,9 +6,26 @@ from .ai import ai_recommend_search, parse_query
 from .config import load_taxonomy
 
 
-def recommend(query: str, status: str = "done", limit: int = 15) -> dict:
+import threading
+import time
+
+_CACHE: dict = {}
+_CACHE_LOCK = threading.Lock()
+CACHE_TTL = 300   # 同一句话 5 分钟内再搜直接返回
+
+
+def recommend(query: str, status: str = "done", limit: int = 15, stage: str = "full") -> dict:
+    """stage='fast'：不调用大模型，关键词 + 向量召回 + 规则理由，通常 1 秒内返回；
+    stage='full'：大模型解析（短关键词跳过）+ 召回 + 大模型精排，带超时回退。full 结果缓存 5 分钟。"""
+    fast = stage == "fast"
+    key = (query.strip(), status, limit)
+    if not fast:
+        with _CACHE_LOCK:
+            hit = _CACHE.get(key)
+            if hit and time.time() - hit[0] < CACHE_TTL:
+                return hit[1]
     taxonomy = load_taxonomy()
-    parsed = parse_query(query, taxonomy)
+    parsed = parse_query(query, taxonomy, use_llm=not fast)
     filters: dict = {"status": status}
     for k in ("l1", "l2", "l3", "media_type"):
         if parsed.get(k):
@@ -45,5 +62,16 @@ def recommend(query: str, status: str = "done", limit: int = 15) -> dict:
         add(db.list_items({"q": q, "status": status}, limit=limit))
     if not items:
         add(db.list_items({"status": status}, limit=limit))
-    recs, suggestion, mode = ai_recommend_search(query, items, parsed)
-    return {"parsed": parsed, "recommendations": recs, "suggestion": suggestion, "mode": mode}
+    recs, suggestion, mode = ai_recommend_search(query, items, parsed, use_llm=not fast)
+    out = {"parsed": parsed, "recommendations": recs, "suggestion": suggestion, "mode": mode, "stage": "fast" if fast else "full"}
+    if not fast:
+        with _CACHE_LOCK:
+            if len(_CACHE) > 200:
+                _CACHE.clear()
+            _CACHE[key] = (time.time(), out)
+    return out
+
+
+def clear_cache() -> None:
+    with _CACHE_LOCK:
+        _CACHE.clear()

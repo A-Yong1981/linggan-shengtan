@@ -306,13 +306,24 @@ def has_llm() -> bool:
     return bool(cfg.get("base_url") and cfg.get("model"))
 
 
-def llm_text(prompt: str, image_path: Path | None = None) -> str | None:
+def llm_text(prompt: str, image_path: Path | None = None, timeout: int | None = None) -> str | None:
     if not has_llm():
         return None
     cfg = _resolve_active_ai_config()
     imgs = [image_path] if image_path else []
-    out, _ = _invoke_cfg(cfg, prompt, imgs)
+    out, _ = _invoke_cfg(cfg, prompt, imgs, timeout=int(timeout or 60))
     return out
+
+
+# 大白话检索的耗时上限（秒）：解析 + 精排合计不超过约 23 秒，远低于 Cloudflare 隧道 100 秒超时；超时自动回退规则匹配
+SEARCH_PARSE_TIMEOUT = int(os.environ.get("LINGGAN_SEARCH_PARSE_TIMEOUT", "8") or 8)
+SEARCH_RERANK_TIMEOUT = int(os.environ.get("LINGGAN_SEARCH_RERANK_TIMEOUT", "15") or 15)
+
+
+def _is_short_keyword(query: str) -> bool:
+    """短词 / 单个关键词（如「GIFT」「砂糖橘」）直接走关键词 + 向量检索，不值得调用大模型解析。"""
+    q = (query or "").strip()
+    return len(q) <= 6 or (len(q) <= 12 and " " not in q and not re.search(r"[，。,.!?！？想要找给帮]", q))
 
 
 def get_ai_status() -> dict[str, Any]:
@@ -482,9 +493,9 @@ def _fallback_parse(query: str, taxonomy: dict) -> dict:
     return parsed
 
 
-def parse_query(query: str, taxonomy: dict) -> dict:
-    """有 LLM 时让它解析成结构化筛选与近义扩展关键词，否则走关键词抽取。"""
-    if has_llm():
+def parse_query(query: str, taxonomy: dict, use_llm: bool = True) -> dict:
+    """有 LLM 时让它解析成结构化筛选与近义扩展关键词，否则走关键词抽取。短关键词不调用大模型。"""
+    if use_llm and has_llm() and not _is_short_keyword(query):
         prompt = (
             "你是素材检索助手。把用户的自然语言创作需求解析成结构化检索条件，严格只输出 JSON，不要解释。\n"
             f"可选 L1：{[x['value'] for x in taxonomy.get('L1', [])]}；"
@@ -492,7 +503,7 @@ def parse_query(query: str, taxonomy: dict) -> dict:
             "JSON 字段：l1, l2, l3, keywords(3-8个检索关键词数组，涵盖主题/事件/事物/人物/明星网红与知名IP及其近义词，如香蕉发黑、毛衣起球、门票太贵、二次收费、肖像侵权、离婚官司、水果店老板、哪吒、周杰伦), media_type(image/video/空)。\n"
             f"用户需求：{query}"
         )
-        out = llm_text(prompt)
+        out = llm_text(prompt, timeout=SEARCH_PARSE_TIMEOUT)
         if out:
             try:
                 start, end = out.index("{"), out.rindex("}") + 1
@@ -531,9 +542,13 @@ def summarize_recommendations(items: list[dict]) -> dict:
     }
 
 
-def ai_recommend_search(query: str, candidate_items: list[dict], parsed: dict) -> tuple[list[dict], dict, str]:
-    """当接入了 AI 大模型时，对候选素材进行语义重排、写推荐理由并给出执行建议；否则回退模板归纳。"""
-    if has_llm() and candidate_items:
+def ai_recommend_search(query: str, candidate_items: list[dict], parsed: dict,
+                        use_llm: bool = True) -> tuple[list[dict], dict, str]:
+    """当接入了 AI 大模型时，对候选素材进行语义重排、写推荐理由并给出执行建议；否则回退模板归纳。
+    use_llm=False（快速阶段）或大模型超时 / 失败时，用规则匹配给结果。"""
+    llm_tried = False
+    if use_llm and has_llm() and candidate_items:
+        llm_tried = True
         cfg = _resolve_active_ai_config()
         brief_list = [
             {
@@ -542,14 +557,14 @@ def ai_recommend_search(query: str, candidate_items: list[dict], parsed: dict) -
                 "theme": it.get("theme") or "",
                 "media_type": it.get("media_type"),
                 "l1": it.get("l1"), "l2": it.get("l2"), "l3": it.get("l3"),
-                "prompt": (it.get("prompt") or "")[:120],
-                "keywords": it.get("keywords") or [],
+                "prompt": (it.get("prompt") or "")[:60],
+                "keywords": (it.get("keywords") or [])[:6],
                 "editing_technique": it.get("editing_technique") or "",
                 "voice_tone": it.get("voice_tone") or "",
                 "subtitle_style": it.get("subtitle_style") or "",
                 "sticker_style": it.get("sticker_style") or "",
             }
-            for it in candidate_items[:15]
+            for it in candidate_items[:12]
         ]
         prompt = (
             "你是商业灵感库智能检索顾问。用户用大白话提问，请从候选素材中挑选最贴合的前 5 条并排序，严格输出 JSON（不要 Markdown 代码块）：\n"
@@ -559,7 +574,7 @@ def ai_recommend_search(query: str, candidate_items: list[dict], parsed: dict) -
             "picks: 数组，每项 {id, reason(针对用户需求的一句话推荐理由)};\n"
             "suggestion: {editing_technique, voice_tone, subtitle_style, sticker_style, reason(综合执行建议)}。"
         )
-        out = llm_text(prompt)
+        out = llm_text(prompt, timeout=SEARCH_RERANK_TIMEOUT)
         if out:
             try:
                 s, e = out.index("{"), out.rindex("}") + 1
@@ -586,7 +601,14 @@ def ai_recommend_search(query: str, candidate_items: list[dict], parsed: dict) -
         if it.get("editing_technique"):
             reasons.append(f"剪辑手法是{it.get('editing_technique')}")
         recs.append({**it, "reason": "；".join(reasons) or "提示词/关键词贴合"})
-    mode = "关键词规则匹配（未接入 AI 模型，可在设置中配置）" if not has_llm() else "AI 解析 + 关键词匹配"
+    if not has_llm():
+        mode = "关键词规则匹配（未接入 AI 模型，可在设置中配置）"
+    elif not use_llm:
+        mode = "快速匹配（关键词 + 向量）"
+    elif llm_tried:
+        mode = "关键词 + 向量匹配（AI 精排超时或失败，已用规则排序）"
+    else:
+        mode = "关键词 + 向量匹配"
     return recs, summarize_recommendations(candidate_items[:5]), mode
 
 

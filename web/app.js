@@ -1261,19 +1261,41 @@ async function deleteItem(id){
 }
 
 // ---------- 大白话检索（客户 / 创作者都可用） ----------
-async function aiSearch(){
-  const q = document.getElementById('aiQuery').value.trim(); if(!q){ alert('请先输入需求'); return; }
-  const box = document.getElementById('aiResult'); box.style.display='block'; box.innerHTML='正在理解你的需求、检索贴合的案例…';
-  const r = await fetch('/api/ai-search',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query:q})});
-  const d = await r.json();
-  if(!d.ok){ box.innerHTML = escHtml(d.error || '没找到合适的案例'); return; }
+let aiSearchSeq = 0;
+function renderAiResult(d, pending){
+  const box = document.getElementById('aiResult');
   (d.recommendations||[]).forEach(x=>{ if(!items.find(y=>y.id===x.id)) items.push(x); });
   const s = d.suggestion;
-  box.innerHTML = `<div class="ai-head"><h3>✨ 为你找到 ${(d.recommendations||[]).length} 个贴合案例</h3><small class="muted">${escHtml(d.mode||'')}</small>
+  const secs = d.elapsed_ms ? `（${(d.elapsed_ms/1000).toFixed(1)} 秒）` : '';
+  box.innerHTML = `<div class="ai-head"><h3>✨ 为你找到 ${(d.recommendations||[]).length} 个贴合案例</h3><small class="muted">${escHtml(d.mode||'')}${secs}${pending?' · <span class="ai-pending">AI 正在精排并写推荐理由…</span>':''}</small>
       <button type="button" class="btn-ghost sm" onclick="document.getElementById('aiResult').style.display='none'">收起</button></div>
-    ${s && isCreatorView()?`<p><b>剪辑手法：</b>${escHtml(s.editing_technique||'')} ｜ <b>配音：</b>${escHtml(s.voice_tone||'')} ｜ <b>字幕：</b>${escHtml(s.subtitle_style||'')} ｜ <b>贴纸：</b>${escHtml(s.sticker_style||'')}</p><p class="muted">${escHtml(s.reason||'')}</p>`:''}
+    ${s && !pending && isCreatorView()?`<p><b>剪辑手法：</b>${escHtml(s.editing_technique||'')} ｜ <b>配音：</b>${escHtml(s.voice_tone||'')} ｜ <b>字幕：</b>${escHtml(s.subtitle_style||'')} ｜ <b>贴纸：</b>${escHtml(s.sticker_style||'')}</p><p class="muted">${escHtml(s.reason||'')}</p>`:''}
     <div class="ai-recs">${(d.recommendations||[]).map(x=>`<div class="ai-rec" data-id="${escHtml(x.id)}" onclick="show(this.dataset.id)">
-      <img src="${escHtml(fileUrl(x.preview_path||x.frame_middle))}"><div><b>${escHtml(x.title||'')}</b><p class="muted">${escHtml(x.l2||'')} / ${escHtml(x.l3||'')}</p><p>${escHtml(x.reason||'')}</p></div></div>`).join('')}</div>`;
+      <img src="${escHtml(fileUrl(x.preview_path||x.frame_middle))}"><div><b>${escHtml(x.title||'')}</b><p class="muted">${escHtml(x.l2||'')} / ${escHtml(x.l3||'')}</p><p>${escHtml(x.reason||'')}</p></div></div>`).join('') || '<p class="muted">暂无贴合的案例，换个说法试试</p>'}</div>`;
+}
+async function aiSearchCall(q, stage){
+  const r = await fetch('/api/ai-search',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query:q, stage})});
+  let d; try{ d = await r.json(); }catch(_){ throw new Error(`服务器返回 HTTP ${r.status}`); }
+  if(!r.ok || !d.ok) throw new Error(d.error || `HTTP ${r.status}`);
+  return d;
+}
+async function aiSearch(){
+  const q = document.getElementById('aiQuery').value.trim(); if(!q){ alert('请先输入需求'); return; }
+  const seq = ++aiSearchSeq;
+  const box = document.getElementById('aiResult'); box.style.display='block'; box.innerHTML='正在检索贴合的案例…';
+  // 第一步：快速结果（关键词 + 向量，不调用大模型），通常 1 秒内出来
+  let fast = null;
+  try{ fast = await aiSearchCall(q, 'fast'); if(seq === aiSearchSeq) renderAiResult(fast, true); }
+  catch(e){ if(seq === aiSearchSeq) box.innerHTML = '正在理解你的需求、检索贴合的案例…'; }
+  // 第二步：AI 解析 + 精排（有超时回退），完成后替换
+  try{
+    const full = await aiSearchCall(q, 'full');
+    if(seq === aiSearchSeq) renderAiResult(full, false);
+  }catch(e){
+    if(seq !== aiSearchSeq) return;
+    if(fast){ renderAiResult({...fast, mode: (fast.mode||'') + ' · AI 精排失败：' + (e.message||e)}, false); }
+    else box.innerHTML = '搜索失败：' + escHtml(e.message || e);
+  }
 }
 
 // ---------- 以图搜图（需配置图文向量服务） ----------

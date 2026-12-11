@@ -1031,18 +1031,25 @@ async def ai_search(request: Request):
     if not query:
         return JSONResponse({"ok": False, "error": "请先输入需求"}, status_code=400)
     is_creator = _is_creator_view(request)
-    if not is_creator and not _rate_ok("ai-search", _client_ip(request), 60):
+    stage = "fast" if str(body.get("stage") or "").lower() == "fast" else "full"
+    # 快速阶段不调用大模型，单独放宽限流；完整阶段（会调用大模型）按原规则限流
+    if not is_creator and not _rate_ok("ai-search-fast" if stage == "fast" else "ai-search", _client_ip(request),
+                                       300 if stage == "fast" else 60):
         return JSONResponse({"ok": False, "error": "搜索太频繁了，请稍后再试"}, status_code=429)
     relay = _req_relay(request)
     from .search import recommend
-    r = await run_in_threadpool(recommend, query, "done")
+    import time as _t
+    t0 = _t.monotonic()
+    r = await run_in_threadpool(recommend, query, "done", 15, stage)
+    elapsed = int((_t.monotonic() - t0) * 1000)
     recs = [_with_urls(it, relay) for it in r["recommendations"]]
     if not is_creator:
         from .ingest import has_visual as _has_visual
         perms = _client_perms_of(request)
         recs = [{**_sanitize_for_client(it, perms), "reason": it.get("reason", "")} for it in recs if _has_visual(it)]
-        return {"ok": True, "query": query, "mode": r["mode"], "recommendations": recs, "_client_perms": perms}
-    return {"ok": True, "query": query, "parsed": r["parsed"], "mode": r["mode"],
+        return {"ok": True, "query": query, "mode": r["mode"], "stage": stage, "elapsed_ms": elapsed,
+                "recommendations": recs, "_client_perms": perms}
+    return {"ok": True, "query": query, "parsed": r["parsed"], "mode": r["mode"], "stage": stage, "elapsed_ms": elapsed,
             "public_url": relay["public_url"], "recommendations": recs, "suggestion": r["suggestion"]}
 
 
