@@ -40,6 +40,10 @@ from .resolver import get_resolver_status, test_resolver_connection, update_reso
 
 app = FastAPI(title="灵感圣坛", version="3.4.0")
 
+# 微信客户审核与分级权限路由（必须在 app.mount("/") 静态网页之前注册，否则会被静态挂载截走）
+from .clients import client_view as _client_view, perms_for_request as _client_perms_of, router as _clients_router  # noqa: E402
+app.include_router(_clients_router)
+
 
 @app.middleware("http")
 async def _no_cache_web(request, call_next):
@@ -191,7 +195,7 @@ def _is_creator_only_request(request: Request) -> bool:
     if p.startswith(("/api/relay", "/api/storage", "/api/ai-config", "/api/resolver-config",
                      "/api/autostart", "/api/admin/", "/api/temp-video", "/api/tasks", "/api/library",
                      "/api/memory", "/api/mcp-status", "/api/mcp-auth", "/api/mcp-clients", "/api/vector-config",
-                     "/api/asr-config", "/api/trends/refresh", "/api/trends/search", "/api/trends/config", "/api/monitor", "/api/config/")):
+                     "/api/asr-config", "/api/clients", "/api/trends/refresh", "/api/trends/search", "/api/trends/config", "/api/monitor", "/api/config/")):
         return True
     if p.startswith("/api/proposals") and (m != "POST" or p != "/api/proposals"):
         return True
@@ -200,17 +204,10 @@ def _is_creator_only_request(request: Request) -> bool:
     return False
 
 
-_CLIENT_HIDDEN = ("prompt", "prompt_source", "original_prompt", "creation_mode", "ai_model", "edit_tool", "edit_workflow", "rel_path",
-                  "abs_path", "original_path", "original_url", "recreate_prompts", "edit_workflows", "analysis_slots",
-                  "prompt_ratings", "user_note", "analysis_status", "analysis_mode", "analysis_error",
-                  "editing_technique", "voice_tone", "subtitle_style", "sticker_style", "author", "updated_at")
-
-
-def _sanitize_for_client(item: dict) -> dict:
-    out = dict(item)
-    for k in _CLIENT_HIDDEN:
-        out.pop(k, None)
-    return out
+def _sanitize_for_client(item: dict, perms: dict | None = None) -> dict:
+    """客户视图裁切：统一交给 clients.client_view（访客最小权限；已审核客户按 perms 保留实拍方案 / AI 提示词；
+    剪辑工作流与内部路径一律删除）。perms 不传按访客处理。"""
+    return _client_view(item, perms)
 
 
 def _authed(request: Request) -> bool:
@@ -720,6 +717,7 @@ async def asr_config_test(request: Request):
 def _image_hits_payload(request: Request, hits: list[dict]) -> list[dict]:
     relay = _req_relay(request)
     is_creator = _is_creator_view(request)
+    perms = None if is_creator else _client_perms_of(request)
     by_id = {it["id"]: it for it in db.get_items([h["item_id"] for h in hits])}
     out = []
     for h in hits:
@@ -727,7 +725,7 @@ def _image_hits_payload(request: Request, hits: list[dict]) -> list[dict]:
         if not it or (it.get("analysis_status") or "") in db.PENDING_STATUSES:
             continue
         row = _with_urls(it, relay)
-        row = row if is_creator else _sanitize_for_client(row)
+        row = row if is_creator else _sanitize_for_client(row, perms)
         row["similarity"] = h["similarity"]
         row["match_frame"] = h.get("frame", "")
         row["reason"] = f"画面相似度 {h['similarity']:.2f}" + ({"start": "（开头帧）", "middle": "（中间帧）", "end": "（结尾帧）"}.get(h.get("frame"), ""))
@@ -761,7 +759,10 @@ async def image_search(request: Request, file: UploadFile | None = File(default=
         hits = await run_in_threadpool(search_images_by_text, text, 12)
     else:
         return JSONResponse({"ok": False, "error": "请上传图片或输入文字"}, status_code=400)
-    return {"ok": True, "mode": "以图搜图" if data else "以文搜图", "recommendations": _image_hits_payload(request, hits)}
+    out = {"ok": True, "mode": "以图搜图" if data else "以文搜图", "recommendations": _image_hits_payload(request, hits)}
+    if not _is_creator_view(request):
+        out["_client_perms"] = _client_perms_of(request)
+    return out
 
 
 @app.get("/api/items/{item_id}/similar")
@@ -770,7 +771,10 @@ async def item_similar(item_id: str, request: Request, limit: int = 8):
     if not clip_available():
         return {"ok": True, "available": False, "items": []}
     hits = await run_in_threadpool(similar_items, item_id, max(1, min(int(limit or 8), 24)))
-    return {"ok": True, "available": True, "items": _image_hits_payload(request, hits)}
+    out = {"ok": True, "available": True, "items": _image_hits_payload(request, hits)}
+    if not _is_creator_view(request):
+        out["_client_perms"] = _client_perms_of(request)
+    return out
 
 
 @app.delete("/api/mcp-status")
@@ -845,9 +849,12 @@ def list_items(request: Request, q: str = "", media_type: str = "", l1: str = ""
     rows = db.list_items({"q": qq, "media_type": media_type, "l1": l1, "l2": l2, "l3": l3,
                           "creation_mode": creation_mode, "source_kind": source_kind, "status": st},
                          limit=max(1, min(int(limit or 100), 500)))
-    out = [_with_urls(it, relay) if is_creator else _sanitize_for_client(_with_urls(it, relay)) for it in rows]
-    return {"items": out, "public_url": relay["public_url"] if is_creator else "",
-            "pending_count": len(list_pending(500)) if is_creator else 0}
+    if is_creator:
+        return {"items": [_with_urls(it, relay) for it in rows], "public_url": relay["public_url"],
+                "pending_count": len(list_pending(500))}
+    perms = _client_perms_of(request)
+    return {"items": [_sanitize_for_client(_with_urls(it, relay), perms) for it in rows], "public_url": "",
+            "pending_count": 0, "_client_perms": perms}
 
 
 @app.get("/api/items/{item_id}")
@@ -857,7 +864,10 @@ def get_one(item_id: str, request: Request):
     if not item or (not is_creator and (item.get("analysis_status") or "") in db.PENDING_STATUSES):
         return JSONResponse({"ok": False, "error": "没找到这个编号"}, status_code=404)
     out = _with_urls(item, _req_relay(request))
-    return out if is_creator else _sanitize_for_client(out)
+    if is_creator:
+        return out
+    perms = _client_perms_of(request)
+    return {**_sanitize_for_client(out, perms), "_client_perms": perms}
 
 
 @app.post("/api/items/{item_id}/plan")
@@ -1026,8 +1036,9 @@ async def ai_search(request: Request):
     r = await run_in_threadpool(recommend, query, "done")
     recs = [_with_urls(it, relay) for it in r["recommendations"]]
     if not is_creator:
-        recs = [{**_sanitize_for_client(it), "reason": it.get("reason", "")} for it in recs]
-        return {"ok": True, "query": query, "mode": r["mode"], "recommendations": recs}
+        perms = _client_perms_of(request)
+        recs = [{**_sanitize_for_client(it, perms), "reason": it.get("reason", "")} for it in recs]
+        return {"ok": True, "query": query, "mode": r["mode"], "recommendations": recs, "_client_perms": perms}
     return {"ok": True, "query": query, "parsed": r["parsed"], "mode": r["mode"],
             "public_url": relay["public_url"], "recommendations": recs, "suggestion": r["suggestion"]}
 
@@ -1287,8 +1298,3 @@ def run():
 
 if __name__ == "__main__":
     run()
-
-# === v3.8.1: 微信客户审核路由与 API 物理字段裁切中间件 ===
-from .clients import router as _clients_router, ClientPermissionMiddleware as _ClientPermissionMiddleware
-app.add_middleware(_ClientPermissionMiddleware)
-app.include_router(_clients_router)

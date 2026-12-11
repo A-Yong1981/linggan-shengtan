@@ -1,7 +1,19 @@
-// 灵感圣坛 v3.8.4：默认全部展示 + 客户端手机竖屏预览 + 微信客户审核与分级权限（设置标签页由 app.js 统一生成）
+// 灵感圣坛 v3.8.5：默认全部展示 + 客户端手机竖屏预览 + 微信客户审核与分级权限（设置标签页由 app.js 统一生成）
 (function () {
   const LS_TOKEN = 'lg_client_token';
   const LS_PORTRAIT = 'lg_mobile_portrait';
+
+  // 客户令牌：所有 /api 请求自动带上 X-Client-Token，后端按该客户的审核状态与权限下发字段
+  const _fetchPrev = window.fetch.bind(window);
+  window.fetch = (url, opts = {}) => {
+    try {
+      const tok = localStorage.getItem(LS_TOKEN) || '';
+      if (tok && String(url).startsWith('/api/')) {
+        opts = { ...opts, headers: { ...(opts.headers || {}), 'X-Client-Token': tok } };
+      }
+    } catch (_) {}
+    return _fetchPrev(url, opts);
+  };
 
   function isCreatorMode() {
     // 当前是否在创作者视图（.creator-only 元素可见即为创作者）
@@ -131,10 +143,10 @@
     loadAdminClients();
   };
 
-  function injectAdminClientsTab() {
-    // 作为一个普通 .settings-section 加进 #setBody，app.js 的 buildSettingsTabs() 会自动给它生成「👥 微信客户」标签
+  function injectAdminClientsTab(rebuild) {
+    // 作为一个普通 .settings-section 加进 #setBody，再调用 app.js 的 buildSettingsTabs() 重建标签栏，确保「👥 微信客户」标签出现
     const body = document.getElementById('setBody');
-    if (!body || document.getElementById('adminClientsCard')) return;
+    if (!body || document.getElementById('adminClientsCard')) return false;
     const sec = document.createElement('div');
     sec.id = 'adminClientsCard';
     sec.className = 'settings-section';
@@ -152,7 +164,10 @@
       </div>`;
     body.appendChild(sec);
     window.__lgReloadClients = loadAdminClients;
+    if (rebuild !== false && typeof window.buildSettingsTabs === 'function') window.buildSettingsTabs();
+    return true;
   }
+  window.__lgInjectAdminClientsTab = injectAdminClientsTab;
 
   // 4. 客户侧：微信身份认证申请弹窗
   function ensureApplyModal() {
@@ -264,7 +279,12 @@
         syncClientAuthBar();
       }, 60);
     } else if (txt.includes('设置') && isCreatorMode()) {
-      setTimeout(() => { injectAdminClientsTab(); loadAdminClients(); }, 60);
+      // 打开设置后兜底：标签栏里没有「👥 微信客户」就补上
+      setTimeout(() => {
+        injectAdminClientsTab();
+        if (!document.querySelector('#setTabs .set-tab[data-tab="clients"]') && typeof window.buildSettingsTabs === 'function') window.buildSettingsTabs();
+        loadAdminClients();
+      }, 60);
     }
   });
 

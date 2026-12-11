@@ -1,4 +1,4 @@
-"""灵感圣坛 v3.8.1：微信客户审核、分级权限管理与 API 物理字段裁切中间件。
+"""灵感圣坛 v3.8.5：微信客户审核、分级权限管理与客户视图字段裁切（client_view）。
 
 核心安全红线：
 1. 剪辑工作流（edit_workflows）对客户永久锁定，后端物理删除，绝不下发；
@@ -19,16 +19,37 @@ from typing import Any
 
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse
-from starlette.middleware.base import BaseHTTPMiddleware
 
 router = APIRouter()
 _LOCK = threading.Lock()
 
 
+def _legacy_paths() -> list[Path]:
+    """v3.8.1 ~ v3.8.4 的旧存放位置：DATA_DIR 环境变量，或代码目录旁的 ./data（Docker 里是容器内 /app/data，重建即丢）。"""
+    out = []
+    if os.environ.get("DATA_DIR"):
+        out.append(Path(os.environ["DATA_DIR"]) / "clients.json")
+    out.append(Path(__file__).resolve().parent.parent / "data" / "clients.json")
+    return out
+
+
 def _data_path() -> Path:
-    base = Path(os.environ.get("DATA_DIR") or Path(__file__).resolve().parent.parent / "data")
+    """客户审核数据与素材库放在同一个数据目录（get_data_dir：LINGGAN_DATA_DIR / 工作台存储设置 / 默认 ./data），
+    Docker / NAS 部署时落在挂载卷里，重建容器不丢。新位置还没有文件、旧位置有时，自动复制过来（旧文件保留不删）。"""
+    from .config import get_data_dir
+    base = Path(get_data_dir())
     base.mkdir(parents=True, exist_ok=True)
-    return base / "clients.json"
+    p = base / "clients.json"
+    if not p.exists():
+        for old in _legacy_paths():
+            try:
+                if old.is_file() and old.resolve() != p.resolve():
+                    import shutil
+                    shutil.copy2(old, p)
+                    break
+            except Exception:
+                continue
+    return p
 
 
 def _now() -> str:
@@ -81,89 +102,63 @@ def _get_client_token(request: Request) -> str:
     ).strip()
 
 
-def filter_item_for_client(item: dict[str, Any], perms: dict[str, bool]) -> dict[str, Any]:
-    """按客户权限物理裁切单条灵感数据，防止前端 F12 抓包泄露未授权字段。"""
+GUEST_PERMS = {"allow_ai_prompts": False, "allow_shooting": False, "allow_edit_workflows": False}
+
+# 无论什么权限都对客户物理删除的字段：剪辑工作流、内部路径、内部状态与创作者备注
+ALWAYS_HIDDEN = ("edit_workflows", "edit_workflow", "edit_tool", "abs_path", "original_path", "original_url", "rel_path",
+                 "prompt_source", "creation_mode", "ai_model", "prompt_ratings", "user_note", "analysis_status",
+                 "analysis_mode", "analysis_error", "editing_technique", "voice_tone", "subtitle_style", "sticker_style",
+                 "author", "updated_at", "temp_video_token", "temp_video_path", "instructions")
+# allow_ai_prompts=True 才保留
+AI_ITEM_KEYS = ("prompt", "original_prompt")
+AI_SLOT_KEYS = ("cn_prompt_template", "en_prompt_template", "negative_prompt", "ai_production_spec", "image_commercial_spec", "en")
+# allow_shooting=True 才保留（实拍拍摄方案）
+SHOOT_SLOT_KEYS = ("shooting", "storyboard_template", "hook_formula", "hybrid_spec", "segments", "content_type", "content_type_reason")
+
+
+def perms_for_request(request: Request) -> dict[str, bool]:
+    """按请求里的客户令牌（X-Client-Token 头 / lg_client_token cookie / client_token 参数）取权限；
+    没有令牌、令牌无效或未审核通过一律按访客最小权限。"""
+    token = _get_client_token(request)
+    c = _find_by_token(token) if token else None
+    if c and c.get("status") == "approved":
+        return _normalize_perms(c.get("perms"))
+    return dict(GUEST_PERMS)
+
+
+def client_view(item: dict[str, Any], perms: dict[str, bool] | None = None) -> dict[str, Any]:
+    """客户视图的唯一裁切入口（main.py 的 /api/items、/api/items/{id}、ai-search、image-search、similar 都走这里）。
+    analysis_slots 按白名单重建：只放权限允许的键，其余（关键帧路径、转写、后期包装拆解、智能体草稿等）一律不下发。"""
     if not isinstance(item, dict):
         return item
+    perms = perms or GUEST_PERMS
     out = dict(item)
-    # 1. 剪辑工作流：永久物理删除
-    out.pop("edit_workflows", None)
-    out.pop("abs_path", None)
-    out.pop("original_path", None)
-
-    slots = dict(out.get("analysis_slots") or {}) if isinstance(out.get("analysis_slots"), dict) else {}
-
-    # 2. AI 提示词权限
-    if not perms.get("allow_ai_prompts", False):
+    for k in ALWAYS_HIDDEN:
+        out.pop(k, None)
+    for k in list(out.keys()):
+        if k.endswith("_abs"):
+            out.pop(k, None)
+    src = item.get("analysis_slots") if isinstance(item.get("analysis_slots"), dict) else {}
+    slots: dict[str, Any] = {}
+    if perms.get("allow_ai_prompts"):
+        rp = item.get("recreate_prompts")
+        out["recreate_prompts"] = rp if isinstance(rp, dict) else {}
+        slots.update({k: src[k] for k in AI_SLOT_KEYS if k in src})
+    else:
         out["recreate_prompts"] = {}
-        out.pop("original_prompt", None)
-        out.pop("prompt", None)
-        for k in ("cn_prompt_template", "en_prompt_template", "negative_prompt", "ai_production_spec", "en"):
-            slots.pop(k, None)
-
-    # 3. 实拍拍摄方案权限
-    if not perms.get("allow_shooting", False):
-        for k in ("shooting", "storyboard_template", "hook_formula", "hybrid_spec", "segments"):
-            slots.pop(k, None)
-
-    # 后期包装里的剪辑细节也做保护
-    if isinstance(slots.get("post_production"), dict):
-        pp = dict(slots["post_production"])
-        pp.pop("editing_techniques", None)
-        pp.pop("剪辑手法", None)
-        slots["post_production"] = pp
-
+        for k in AI_ITEM_KEYS:
+            out.pop(k, None)
+    if perms.get("allow_shooting"):
+        slots.update({k: src[k] for k in SHOOT_SLOT_KEYS if k in src})
     if slots:
         out["analysis_slots"] = slots
+    else:
+        out.pop("analysis_slots", None)
     return out
 
 
-class ClientPermissionMiddleware(BaseHTTPMiddleware):
-    """拦截客户侧 /api/items 响应，按已审核权限物理裁切敏感字段。"""
-
-    async def dispatch(self, request: Request, call_next):
-        response = await call_next(request)
-        path = request.url.path or ""
-        if request.method != "GET" or not path.startswith("/api/items"):
-            return response
-
-        token = _get_client_token(request)
-        view_mode = (request.headers.get("X-View-Mode") or request.query_params.get("view") or "").lower()
-        if not token and view_mode != "client":
-            return response
-
-        client = _find_by_token(token) if token else None
-        if client and client.get("status") == "approved":
-            perms = _normalize_perms(client.get("perms"))
-        else:
-            perms = {"allow_ai_prompts": False, "allow_shooting": False, "allow_edit_workflows": False}
-
-        ct = (response.headers.get("content-type") or "").lower()
-        if "application/json" not in ct:
-            return response
-
-        body = b""
-        async for chunk in response.body_iterator:
-            body += chunk
-        try:
-            payload = json.loads(body.decode("utf-8"))
-        except Exception:
-            return Response(content=body, status_code=response.status_code, headers=dict(response.headers))
-
-        if isinstance(payload, dict):
-            if isinstance(payload.get("items"), list):
-                payload["items"] = [filter_item_for_client(x, perms) for x in payload["items"]]
-            elif isinstance(payload.get("item"), dict):
-                payload["item"] = filter_item_for_client(payload["item"], perms)
-            elif "id" in payload and ("recreate_prompts" in payload or "edit_workflows" in payload):
-                payload = filter_item_for_client(payload, perms)
-            payload["_client_perms"] = perms
-        elif isinstance(payload, list):
-            payload = [filter_item_for_client(x, perms) for x in payload]
-
-        headers = dict(response.headers)
-        headers.pop("content-length", None)
-        return JSONResponse(content=payload, status_code=response.status_code, headers=headers)
+# 兼容旧名字
+filter_item_for_client = client_view
 
 
 # -------------------- 客户侧接口 --------------------
@@ -183,6 +178,10 @@ async def client_apply(request: Request):
         rows = _load_clients()
         existing = next((r for r in rows if (r.get("wechat_id") or "").lower() == wechat_id.lower()), None)
         if existing:
+            # 只有本来就持有该记录令牌的浏览器才能拿回令牌（防止别人填同一个微信号冒领已审核客户的权限）
+            if _get_client_token(request) != existing.get("token"):
+                return {"ok": True, "status": "exists",
+                        "message": "该微信号已提交过申请。如果是您本人换了手机或浏览器，请联系创作者在后台处理。"}
             if nickname:
                 existing["nickname"] = nickname
             if phone:
@@ -220,11 +219,15 @@ async def client_apply(request: Request):
         rows.insert(0, new_row)
         _save_clients(rows)
 
-    return {
+    # 令牌当场发给申请人：审核通过前它没有任何权限，通过后同一个令牌自动生效，无需重新申请
+    resp = JSONResponse({
         "ok": True,
         "status": "pending",
+        "token": new_row["token"],
         "message": "申请已提交，请联系创作者在后台审核通过后刷新即可",
-    }
+    })
+    resp.set_cookie("lg_client_token", new_row["token"], max_age=86400 * 90, samesite="lax")
+    return resp
 
 
 @router.get("/api/client/me")

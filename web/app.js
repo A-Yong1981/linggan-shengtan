@@ -2132,6 +2132,9 @@ async function clearMonitorEvents(ev){
 function buildSettingsTabs(){
   const nav = document.getElementById('setTabs'), body = document.getElementById('setBody');
   if(!nav || !body) return;
+  // 兜底：mobile_client.js 还没把「👥 微信客户」区块放进来时先放进来（传 false：只注入，不反过来再调本函数）
+  if(typeof window.__lgInjectAdminClientsTab === 'function'){ try{ window.__lgInjectAdminClientsTab(false); }catch(_){} }
+  // 幂等：每次都按 #setBody 里当前的区块整体重建标签栏（nav.innerHTML 整体替换），重复调用不会出现重复标签
   const secs = Array.from(body.children).filter(s => s.classList.contains('settings-section'));
   secs.forEach((s, i) => { if(!s.dataset.tab) s.dataset.tab = 'sec' + i; });
   const visible = secs.filter(s => s.style.display !== 'none');
@@ -2167,6 +2170,7 @@ function switchSettingsTab(tab){
   body.scrollTop = 0;
   try{ localStorage.setItem('linggan_settings_tab', tab); }catch(_){}
 }
+window.buildSettingsTabs = buildSettingsTabs;
 const _openSettingsModalOrig = openSettingsModal;
 openSettingsModal = function(){ _openSettingsModalOrig(); buildSettingsTabs(); };
 
