@@ -25,6 +25,7 @@
   ],
   "negative": {
     "supported": true,
+    "default": "blurry, deformed hands, extra fingers, watermark, text artifacts, low quality, oversaturated, distorted proportions, duplicate limbs",
     "syntax": "--no 元素1, 元素2（放末尾，逗号分隔且参数内勿加句号）"
   },
   "params": {

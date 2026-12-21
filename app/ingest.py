@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 import os
 import re
 import secrets
@@ -29,6 +30,8 @@ from .frames import FFmpegMissing, extract_frames, extract_keyframes, keyframe_b
 from .library import (CLASSIFY_RULE, CONTENT_TYPE_RULE, align_l1_kind, apply_prompt_rules, breakdown_gaps,
                       normalize_content_type, normalize_source_kind, required_outputs)
 from .resolver import download_with_ytdlp, extract_clean_url, proxies_for_download_url, resolve_url
+
+logger = logging.getLogger(__name__)
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp"}
 VIDEO_EXTS = {".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v"}
@@ -101,12 +104,14 @@ def save_item(item: dict) -> dict:
                 from .storage import sync_item_to_webdav
                 sync_item_to_webdav(d)
             except Exception:
+                logger.exception('save_item: 同步素材到 WebDAV 失败，本地保存不受影响')
                 pass
     saved = db.upsert_item(item)
     try:
         from .vector_memory import index_item
         index_item(saved)
     except Exception:
+        logger.exception('save_item: 写入向量索引失败，素材已入库，之后可通过重建索引补上')
         pass
     return saved
 
@@ -164,6 +169,7 @@ def purge_expired_pending() -> int:
                 f.unlink(missing_ok=True)
                 n += 1
         except Exception:
+            logger.exception('purge_expired_pending: 清理单个过期待处理文件失败，继续处理下一个')
             pass
     return n
 
@@ -184,12 +190,14 @@ def start_background_purger(interval: int = 60) -> None:
                 purge_expired_temp_videos()
                 purge_expired_pending()
             except Exception:
+                logger.exception('后台清理循环单轮执行失败，不影响下一轮继续执行')
                 pass
             time.sleep(interval)
     try:
         purge_expired_temp_videos()
         purge_expired_pending()
     except Exception:
+        logger.exception('start_background_purger: 启动时首次清理过期临时视频/待处理队列失败')
         pass
     threading.Thread(target=loop, daemon=True, name="linggan-purger").start()
 
@@ -235,6 +243,7 @@ def cleanup_temp_video(token: str) -> bool:
                 f.unlink(missing_ok=True)
                 removed = True
             except Exception:
+                logger.exception('cleanup_temp_video: 删除临时视频文件失败')
                 pass
     return removed
 
@@ -249,6 +258,7 @@ def cleanup_temp_for_item(item_id: str) -> int:
             if f.read_text(encoding="utf-8").strip() == item_id:
                 n += int(cleanup_temp_video(f.stem))
         except Exception:
+            logger.exception('按 item_id 清理临时视频失败，继续处理下一个文件')
             pass
     return n
 
@@ -544,6 +554,7 @@ def prepare_item(item_id: str) -> dict:
                 if tp.parent.name.startswith("linggan-dl-"):
                     shutil.rmtree(tp.parent, ignore_errors=True)
             except Exception:
+                logger.exception('_drop_from_payload/下载清理: 删除下载临时文件或临时目录失败，不影响主流程')
                 pass
     return save_item(item)
 
@@ -584,7 +595,7 @@ shot_list（逐镜头：t、shot 拍什么、size 景别、camera 机位/运镜�
 {
   "content_type": "event 或 staged",
   "content_type_reason": "一句话理由",
-  "prompt": "带 {{核心主体}}、{{环境场景}}、{{核心动态}}、{{人物互动}} 占位符的中文视频提示词模板（视角运镜、景别组合、光影色调、画面动作）",
+  "prompt": "带 {{核心主体}}、{{环境场景}}、{{核心动态}}、{{人物互动}} 占位符的中文视频提示词模板：按『主体→核心动态→环境场景→镜头运镜→光影色调』顺序组织（参考 Google Veo/Midjourney 官方提示词结构的槽位顺序，顺序错位会让模型误判各元素权重）",
   "l2": "行业（水果店/餐饮美食/茶饮烘焙/服装鞋包/3C数码/美业丽人/家居百货/汽车/通用 中选一）",
   "l3": "视觉风格（写实/高质感商业风/烟火气探店/极简高级/国风/复古胶片/赛博朋克/剧情短剧/街头纪实 中选一）",
   "editing_technique": "剪辑手法一句话总结（细节写在 post_production.editing_tricks）",
@@ -645,6 +656,12 @@ AI_ANALYSIS_PROMPT_TEMPLATE = """你是资深 AI 视觉艺术总监与多平台�
 目标不是描述画面里画了什么，而是精准反推出它的“艺术流派、渲染引擎质感、材质与布光公式、构图比例、动态物理规律及防崩坏约束”，并将具体商品、人物、文字全部抽象为可替换的 {{占位符}}，以便后续直接套壳替换成任何实体店或电商客户的产品。
 
 【严禁事项】
+【提示词结构与质量要求（参考 Google Veo / Midjourney / Runway 官方提示词指南的通用槽位顺序）】
+1. cn_prompt_template / en_prompt_template 内部按"主体 → 核心动作或状态 → 环境场景 → 镜头与构图 → 光线与材质 → 风格/渲染引擎（→ 视频再加音频氛围）"的顺序组织，顺序错位会让模型对元素的权重分配变得不可控。
+2. 每个模板必须能在 app/prompt_library/*.json 对应模型的 max_chars 限制内说清楚重点：先写完主体与核心动作，材质/布光/风格等修饰性描述放后面；如果信息多到装不下，优先裁剪修饰词而不是裁剪主体与动作，避免模型因截断而抓不住重点。
+3. negative_prompt 必须覆盖以下几类常见崩坏点（不是泛泛的"低质量"）：①人体/手部解剖错误（如多指、融手）；②画面文字乱码或多余水印；③材质穿帮（塑料感皮肤、廉价反光）；④构图裁切主体、透视错乱；⑤过曝/欠曝、低分辨率锯齿。缺项要显式补全，不要只写一两个泛化词。
+4. 不要堆砌"非常精美、超级好看、很高级"这类模型无法理解为具体参数的空泛形容词，统一换成具体的渲染介质/光源方向/材质反射率等可执行描述。
+
 1. 严禁在模板中写死原素材的具体品牌、商品名、店名或特定人物身份。
 2. 严禁使用“非常精美、大师级”等无效废话，必须精确到具体渲染介质（如 C4D/Octane 3D盲盒、微缩移轴、商业棚拍微距、水墨国风）、光源方向、材质反光特性和镜头焦段。
 3. 严禁使用 Markdown 代码块包裹，只输出合法的纯 JSON。
@@ -683,6 +700,12 @@ def build_ai_analysis_prompt(item: dict | None = None, context_text: str = "") -
 
 
 IMAGE_ANALYSIS_PROMPT_TEMPLATE = """你是资深商业平面视觉总监、电商高点击主图设计师与 AI 提示词专家（精通即梦、Midjourney、Flux、ComfyUI 及商业修图排版）。
+【提示词结构与质量要求（参考 Google Veo / Midjourney / Runway 官方提示词指南的通用槽位顺序）】
+1. cn_prompt_template / en_prompt_template 内部按"主体 → 核心场景/环境 → 构图与视角 → 光线与材质 → 色彩与风格"的顺序组织，顺序错位会让模型对元素的权重分配变得不可控；文字排版安全区放在风格之后单独说明。
+2. 控制在 app/prompt_library/*.json 对应模型的 max_chars 限制内：优先保证主体与构图写清楚，材质/色彩等修饰性描述放后面，超长时先裁剪修饰词。
+3. negative_prompt 必须覆盖：①乱码文字/多余水印；②主体变形或透视错乱；③廉价塑料反光/低分辨率锯齿；④构图裁切主体、背景杂乱；⑤低画质水印等。不要只写一两个泛化词。
+4. 不要堆砌"非常精美、超级好看、很高级"这类空泛形容词，统一换成具体的构图法则/光源方向/材质反射率等可执行描述。
+
 下面提供一张商业参考图片（电商主图、小红书种草图、实体店宣传海报或产品精修图）及原帖参考信息：{context_text}
 
 【核心任务：剥离原商品，提取可跨行业复刻的商业视觉与版式模板】

@@ -419,6 +419,93 @@ def _client_line(requirement: str, files: list[str] | None, lang: str) -> str:
     return "；".join(parts) + "。"
 
 
+# ---------- 提示词质量评分 + 长提示词裁剪（参考 Google Veo / Midjourney / Runway 官方提示词结构与
+#   GitHub 开源提示词工程实践：subject→action→scene→camera→lighting→style(→audio) 的槽位顺序，
+#   以及"负向提示词需覆盖常见崩坏点"的通用经验）----------
+
+# 常见质量缺陷关键词：中英文都检查一遍，命中就扣分并给出整改提示
+_QUALITY_BAD_WORDS = ("非常精美", "超级好看", "很高级", "很好看", "amazing quality", "very beautiful",
+                      "高级感十足")
+# 结构槽位关键词（用于粗粒度检测模板是否覆盖了官方推荐的核心维度，而非语义级校验）
+_SLOT_HINTS = {
+    "subject": ("主体", "subject", "人物", "产品"),
+    "action": ("动作", "动态", "action", "动态/状态", "状态"),
+    "scene": ("场景", "环境", "scene", "setting", "environment"),
+    "camera": ("镜头", "运镜", "camera", "构图", "composition", "景别"),
+    "lighting": ("光", "lighting", "布光", "光影"),
+    "style": ("风格", "style", "质感", "渲染"),
+}
+
+
+def score_prompt_quality(text: str, model_key: str = "", negative: str = "") -> dict:
+    """对一条复刻提示词做可量化打分（0-100）+ 具体问题清单，用于前端/MCP 展示，不影响主流程。
+
+    评分维度（参考 Veo/Midjourney/Runway 官方 prompt 指南与开源 prompt-engineering 仓库总结的通用经验）：
+    1. 占位符覆盖：是否用 {{xxx}} / {XXX} 把具体品牌/店铺抽象成了可替换槽位；
+    2. 槽位顺序覆盖：主体/动作/场景/镜头/光线/风格 六个核心槽位命中了几个；
+    3. 长度：是否超出该模型官方建议的 max_chars（超出的模型更容易被截断或降权）；
+    4. 负向提示词：模型支持负向时是否给了负向提示词，且覆盖了常见崩坏点（肢体/文字/水印/畸变等）；
+    5. 空泛形容词：是否出现"很高级/超级好看"这类无法被模型理解为具体参数的废话。
+    """
+    t = (text or "").strip()
+    issues: list[str] = []
+    score = 100
+    if not t:
+        return {"score": 0, "issues": ["提示词为空"], "checks": {}}
+    has_placeholder = bool(re.search(r"\{\{[^{}]{1,30}\}\}|\{[A-Z_]{2,20}\}", t))
+    if not has_placeholder:
+        score -= 20
+        issues.append("没有 {{占位符}}，可能把具体品牌/店铺写死了，无法直接套壳复用")
+    hit_slots = [k for k, words in _SLOT_HINTS.items() if any(w in t for w in words)]
+    slot_coverage = len(hit_slots) / len(_SLOT_HINTS)
+    if slot_coverage < 0.5:
+        score -= 20
+        issues.append(f"只覆盖了 {len(hit_slots)}/{len(_SLOT_HINTS)} 个核心槽位（主体/动作/场景/镜头/光线/风格），建议补齐")
+    m = get_model(model_key) if model_key else None
+    max_chars = int((m or {}).get("max_chars") or 0)
+    if max_chars and len(t) > max_chars:
+        score -= 15
+        issues.append(f"超出 {m['name']} 官方建议长度（{len(t)}/{max_chars} 字符），建议精简或分段生成")
+    neg_supported = bool((m or {}).get("negative", {}).get("supported")) if m else None
+    if neg_supported and not (negative or "").strip():
+        score -= 15
+        issues.append(f"{m['name']} 支持负向提示词但未填写，建议补充防崩坏负向词")
+    elif neg_supported and negative:
+        bad_cov = sum(1 for kw in ("手", "hand", "文字", "text", "水印", "watermark") if kw in negative)
+        if bad_cov == 0:
+            score -= 5
+            issues.append("负向提示词未覆盖常见崩坏点（畸形手指/乱码文字/水印），建议补充")
+    hit_bad = [w for w in _QUALITY_BAD_WORDS if w in t]
+    if hit_bad:
+        score -= 10 * len(hit_bad)
+        issues.append("出现空泛形容词（" + "、".join(hit_bad) + "），建议换成具体做法/参数")
+    score = max(0, min(100, score))
+    return {"score": score, "issues": issues, "checks": {
+        "has_placeholder": has_placeholder, "slot_coverage": round(slot_coverage, 2),
+        "hit_slots": hit_slots, "within_max_chars": (not max_chars) or len(t) <= max_chars,
+        "negative_supported": neg_supported, "has_negative": bool((negative or "").strip()),
+    }}
+
+
+def _smart_truncate(text: str, max_chars: int) -> str:
+    """超长提示词裁剪：不在 {{占位符}} 或 {XXX} 中间硬切，优先退到最近的逗号/顿号/句号边界，
+    保留最前面的主体与核心信息（多数生成模型对靠前的 token 赋权更高）。"""
+    if max_chars <= 0 or len(text) <= max_chars:
+        return text
+    cut = text[:max_chars]
+    # 若切断点落在占位符内部，退回到该占位符开始之前
+    last_open = cut.rfind("{")
+    if last_open != -1 and cut.rfind("}") < last_open:
+        cut = cut[:last_open]
+    # 再退到最近的分隔符，避免把一个短语从中间切断
+    m2 = re.search(r"[，。,.;；、]\s*$", cut) or None
+    if not m2:
+        boundary = max(cut.rfind("，"), cut.rfind(","), cut.rfind("；"), cut.rfind(";"), cut.rfind("。"))
+        if boundary > max_chars * 0.6:
+            cut = cut[: boundary + 1]
+    return cut.rstrip(" ，,")
+
+
 def render_recreate_prompt(item: dict, model_key: str, requirement: str = "", files: list[str] | None = None) -> dict:
     """返回 {model, model_name, text, negative, params, source}。优先用智能体写好的版本。"""
     m = get_model(model_key) or get_model(DEFAULT_MODEL.get(item.get("media_type") or "image", "kling"))
@@ -439,6 +526,7 @@ def render_recreate_prompt(item: dict, model_key: str, requirement: str = "", fi
     if stored_text:
         text = stored_text + ((" " if lang == "en" else "") + client if client else "")
         out = {"model": m["id"], "model_name": m["name"], "text": text.strip(), "negative": neg,
+               "quality": score_prompt_quality(text, m["id"], neg),
                "params": m.get("params"), "source": "agent", "lang": m.get("lang")}
         if ais:
             out["ai_production_spec"] = ais
@@ -483,9 +571,10 @@ def render_recreate_prompt(item: dict, model_key: str, requirement: str = "", fi
         if extra_img:
             note = (note + " " if note else "") + extra_img
     if len(text) > int(m.get("max_chars") or 2000):
-        text = text[: int(m["max_chars"])]
+        text = _smart_truncate(text, int(m["max_chars"]))
     out = {"model": m["id"], "model_name": m["name"], "text": text.strip(), "negative": neg,
            "params": m.get("params"), "source": "template", "note": note, "lang": m.get("lang")}
+    out["quality"] = score_prompt_quality(out["text"], m["id"], neg)
     if ais:
         out["ai_production_spec"] = ais
     if ics:

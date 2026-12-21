@@ -72,5 +72,10 @@ def main():
     print("AI 检索兜底通过：", s)
     print("全部测试通过")
 
+def test_main():
+    """pytest 收集入口：复用上面的 main()，保留原有断言与覆盖面，不改变测试逻辑。"""
+    main()
+
+
 if __name__ == "__main__":
     main()

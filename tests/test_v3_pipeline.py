@@ -386,5 +386,10 @@ def main():
     print("全部通过" + ("（本机未检测到 ffmpeg，抽帧为模拟）" if simulated else ""))
 
 
+def test_main():
+    """pytest 收集入口：复用上面的 main()，保留原有断言与覆盖面，不改变测试逻辑。"""
+    main()
+
+
 if __name__ == "__main__":
     main()

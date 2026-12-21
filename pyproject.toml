@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=65"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "linggan-shengtan"
+version = "3.4.0"
+description = "灵感圣坛：灵感素材采集/管理（FastAPI + SQLite）"
+requires-python = ">=3.12"
+
+# ---------- pytest ----------
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_classes = []
+python_functions = ["test_*"]
+addopts = "-ra"
+# 现有测试脚本自己管理 LINGGAN_DATA_DIR 等环境变量/临时目录，这里不额外设置。
+
+# ---------- coverage（pytest-cov 读取这里） ----------
+[tool.coverage.run]
+source = ["app"]
+branch = true
+omit = ["app/__init__.py"]
+
+[tool.coverage.report]
+show_missing = true
+skip_empty = true
+
+# ---------- ruff（lint + format） ----------
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+exclude = ["scripts", "miniprogram", "web"]
+
+[tool.ruff.lint]
+# 先只做基础规则集，避免对 11000 行老代码一次性炸出成百上千条历史告警；
+# 后续可以逐步加 B/UP/SIM 等规则并针对老文件加 per-file-ignores。
+select = ["E", "F", "W"]
+ignore = ["E501"]  # 行长已用 line-length 控制，E501 容易和中文注释宽度冲突，暂不强制
+
+[tool.ruff.format]
+quote-style = "double"

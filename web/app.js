@@ -1184,6 +1184,7 @@ async function show(id){
       <div id="packOut"></div>
       <p class="muted">已由智能体写好的模型：${Object.keys(it.recreate_prompts||{}).map(escHtml).join('、')||'无'} ｜ 软件工作流：${Object.keys(it.edit_workflows||{}).map(escHtml).join('、')||'无'}</p>
       <p class="muted">本地路径：${escHtml(it.rel_path||'')}</p>
+      <p><button type="button" class="btn-ghost" onclick="exportMotionTemplate('${escHtml(it.id)}','${escHtml(it.title||it.id)}')">📦 导出为 .motion 模板</button> <span id="motionExportMsg" class="muted"></span></p>
       <p><button type="button" class="btn-ghost" onclick="deleteItem('${escHtml(it.id)}')">🗑 删除素材</button></p>
     </div>`;
   }
@@ -1210,6 +1211,31 @@ async function loadSimilar(id){
   }catch(_){ box.innerHTML=''; }
 }
 function closeDetail(){ document.getElementById('detail').style.display='none'; }
+async function exportMotionTemplate(id, title){
+  const msg = document.getElementById('motionExportMsg');
+  if(msg){ msg.style.color = '#64748b'; msg.textContent = '正在打包…'; }
+  try{
+    const r = await fetch('/api/items/'+encodeURIComponent(id)+'/export.motion');
+    if(!r.ok){
+      let errText = r.status;
+      try{ const d = await r.json(); errText = d.error || d.error_code || r.status; }catch(_){}
+      if(msg){ msg.style.color = '#dc2626'; msg.textContent = '导出失败：'+errText; }
+      return;
+    }
+    const blob = await r.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = (title || id) + '.motion';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    if(msg){ msg.style.color = '#16a34a'; msg.textContent = '已导出'; }
+  }catch(e){
+    if(msg){ msg.style.color = '#dc2626'; msg.textContent = '导出失败：'+e; }
+  }
+}
 async function saveKind(id){
   const v = document.getElementById('kindSel').value;
   const r = await fetch('/api/items/'+encodeURIComponent(id)+'/meta', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({source_kind:v})});
