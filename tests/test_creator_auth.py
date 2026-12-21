@@ -199,5 +199,11 @@ def main():
         t.join(timeout=3)
 
 
+def test_main():
+    """pytest 能收集到的入口：直接复用上面现成的 main()，原有的所有断言和覆盖面一字不改，
+    只是加这层薄壳，让 pytest tests/ 能发现它（见 P0-P3 强化方案第 6 项的约定）。"""
+    main()
+
+
 if __name__ == "__main__":
     main()

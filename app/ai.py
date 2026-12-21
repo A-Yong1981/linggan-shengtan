@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import os
 import re
 import time
@@ -15,6 +16,8 @@ from typing import Any
 import requests
 
 from .settings import load_settings, redact_settings, save_settings
+
+logger = logging.getLogger(__name__)
 
 AI_PROVIDERS: list[dict[str, Any]] = [
     # 中国国内主流
@@ -516,6 +519,7 @@ def parse_query(query: str, taxonomy: dict, use_llm: bool = True) -> dict:
                     "media_type": data.get("media_type", "") or "",
                 }
             except Exception:
+                logger.exception('parse_query: 大模型返回内容解析失败，回退到本地规则解析')
                 pass
     return _fallback_parse(query, taxonomy)
 
@@ -589,6 +593,7 @@ def ai_recommend_search(query: str, candidate_items: list[dict], parsed: dict,
                     sug = data.get("suggestion") or summarize_recommendations(recs)
                     return recs, sug, f"AI 智能检索（{cfg['label']} / {cfg['model']}）"
             except Exception:
+                logger.exception('recommend: 大模型推荐结果解析失败，回退到本地检索')
                 pass
 
     recs = []

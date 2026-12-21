@@ -1,9 +1,12 @@
 """SQLite + FTS5 全文检索 + 向量记忆表。数据库文件在数据目录里，删库能从 meta.json 重建。"""
 import json
+import logging
 import sqlite3
 from pathlib import Path
 
 from .config import ensure_dirs, get_db_path, get_library_dir
+
+logger = logging.getLogger(__name__)
 
 # 结构化 JSON 字段（数据库里存 JSON 字符串，读出来还原成 dict/list）
 JSON_FIELDS = ("recreate_prompts", "edit_workflows", "prompt_ratings", "analysis_slots")
@@ -210,9 +213,42 @@ def count_items(only_done: bool = False) -> int:
 
 
 def _split_terms(q: str) -> list[str]:
+    """把检索词拆成若干独立词；对没有分隔符、又比较长的中文短语（比如用户直接粘贴的一整句
+    "水果店砂糖橘快剪新中式"）额外切出首尾子串，提升 LIKE 命中召回——因为 SQLite FTS5 的
+    unicode61 分词器会把连续的 CJK 字符当成一个不可再分的 token，这类子串在它上面搜不到，
+    真正兜底中文检索的是后面的 LIKE，这里只是让 LIKE 也能命中长语里的局部短语。"""
     import re
     terms = [t for t in re.split(r"[\s,，、;；]+", q or "") if t]
-    return list(dict.fromkeys(terms))[:12]
+    terms = list(dict.fromkeys(terms))
+    extra: list[str] = []
+    for t in terms:
+        if len(t) > 6 and re.fullmatch(r"[\u4e00-\u9fff]+", t):
+            for part in (t[:4], t[-4:]):
+                if part and part not in terms and part not in extra:
+                    extra.append(part)
+    return (terms + extra)[:16]
+
+
+# 字段权重：标题/主题/关键词命中比正文更能代表“这就是用户要找的素材”，命中数再按权重累加，
+# 比“只数命中了几个词”更贴近常见全文检索的字段加权排序思路。
+_FIELD_WEIGHTS = (
+    ("title", 5), ("theme", 3), ("keywords", 3), ("tags", 3),
+    ("l2", 2), ("l3", 2), ("author", 2), ("prompt", 1), ("user_note", 1), ("original_prompt", 1),
+)
+
+
+def relevance_score(it: dict, terms: list[str]) -> float:
+    """按字段加权累加关键词命中：标题/主题/关键词权重最高，正文/备注权重最低。"""
+    if not terms:
+        return 0.0
+    score = 0.0
+    for field, weight in _FIELD_WEIGHTS:
+        v = it.get(field)
+        blob = " ".join(v) if isinstance(v, (list, tuple)) else str(v or "")
+        if not blob:
+            continue
+        score += weight * sum(1 for t in terms if t in blob)
+    return score
 
 
 def list_items(filters: dict | None = None, limit: int = 100) -> list[dict]:
@@ -271,12 +307,10 @@ def list_items(filters: dict | None = None, limit: int = 100) -> list[dict]:
         items = [_row_to_dict(r) for r in rows]
         if q and len(items) > 1:
             # 命中词越多越靠前
-            terms = _split_terms(q) or [q]
+            score_terms = _split_terms(q) or [q]
 
-            def score(it: dict) -> int:
-                blob = " ".join(str(it.get(k) or "") for k in ("title", "theme", "prompt", "user_note", "l2", "l3"))
-                blob += " " + " ".join(it.get("keywords") or []) + " " + " ".join(it.get("tags") or [])
-                return sum(1 for t in terms if t in blob)
+            def score(it: dict) -> float:
+                return relevance_score(it, score_terms)
             items.sort(key=score, reverse=True)
         return items
     finally:
@@ -309,5 +343,6 @@ def rebuild_index() -> dict:
         from .vector_memory import reindex_all
         reindex_all()
     except Exception:
+        logger.exception('rebuild_index: 重建向量索引失败，索引表仍保持重建前状态')
         pass
     return {"rebuilt": count}
