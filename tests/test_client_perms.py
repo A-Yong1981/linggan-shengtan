@@ -43,7 +43,7 @@ def main():
         "user_note": "内部备注",
         "analysis_slots": {"content_type": "staged", "shooting": {"shot_list": [{"t": "00:00", "shot": "推门进店"}]},
                            "hook_formula": "{{城市}}爆火的{{核心主体}}", "cn_prompt_template": "中文模板",
-                           "post_production": {"captions": "内部"}, "agent_prompt": "草稿"}})
+                           "post_production": {"captions": "内部"}, "agent_prompt": "草稿"}}, keep_temp_video=False)
     assert it["analysis_status"] == "done", it["analysis_status"]
     iid = it["id"]
 

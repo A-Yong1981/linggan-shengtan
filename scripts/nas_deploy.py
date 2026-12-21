@@ -21,9 +21,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PROFILE = ROOT / "scripts" / "nas_deploy.local.json"
-UPLOAD = ["app", "web", "requirements.txt", "Dockerfile", ".dockerignore"]
+UPLOAD = ["app", "web", "requirements.txt", "Dockerfile", "docker-entrypoint.sh", ".dockerignore"]
 FIRST_DEPLOY_EXTRA = ["docker-compose.yml", ".env.example"]
-CODE_ITEMS = "app web requirements.txt Dockerfile .dockerignore docker-compose.yml .env"
+CODE_ITEMS = "app web requirements.txt Dockerfile docker-entrypoint.sh .dockerignore docker-compose.yml .env"
 SKIP_DIRS = {"__pycache__", ".pytest_cache", ".mypy_cache", ".venv", "venv"}
 SKIP_SUFFIX = {".pyc", ".pyo", ".log"}
 FORBIDDEN_NAMES = {"linggan.config.json", "auth.json", ".env", "nas_deploy.local.json", "mcp_audit.jsonl"}

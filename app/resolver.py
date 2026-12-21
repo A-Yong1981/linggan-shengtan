@@ -4,7 +4,8 @@
   * 国外与通用平台（X / YouTube / TikTok / Instagram / B站）：Cobalt → yt-dlp → TikHub（免费优先，不行再切付费）；
   * 国内短视频/图文平台（抖音 / 小红书 / 快手）：
       - 抖音：内置免密钥解析 → TikHub → yt-dlp（已知 Cobalt 不支持抖音，毫秒级跳过避免无效等待）；
-      - 小红书 / 快手：Cobalt → TikHub → yt-dlp；
+      - 小红书：TikHub → yt-dlp（已知 Cobalt 同样不支持小红书，毫秒级跳过避免无效等待）；
+      - 快手：Cobalt → TikHub → yt-dlp；
   * 当月 TikHub 触及可调预算上限时自动熔断跳过 TikHub，绝不超支。
 """
 import json
@@ -242,8 +243,10 @@ def _try_cobalt(url: str) -> dict | None:
     if not api:
         return None
     host = (urlparse(url).netloc or "").lower()
-    if any(p in host for p in COBALT_UNSUPPORTED):
-        _note("Cobalt 不支持抖音，已毫秒级跳过并轮转下一引擎")
+    matched = next((p for p in COBALT_UNSUPPORTED if p in host), None)
+    if matched:
+        plat = "抖音" if matched in ("douyin.com", "iesdouyin.com") else "小红书" if matched in ("xiaohongshu.com", "xhslink.com") else matched
+        _note(f"Cobalt 不支持{plat}，已毫秒级跳过并轮转下一引擎")
         return None
     headers = {"Accept": "application/json", "Content-Type": "application/json"}
     for endpoint, payload in (
