@@ -109,7 +109,7 @@ def main():
     print("1. 原文一字不改保留 + 自动占位符模板 + prompt_source 不被覆盖 通过")
 
     # ---------- 2. 仅传 cn_prompt_template 也能一步入库 ----------
-    one = ingest.ingest_file(img, filename="c.png", meta={"cn_prompt_template": "极简白底，{{核心主体}} 居中悬浮", "_from_agent": True})
+    one = ingest.ingest_file(img, filename="c.png", meta={"cn_prompt_template": "极简白底，{{核心主体}} 居中悬浮", "_from_agent": True}, keep_temp_video=False)
     assert one["analysis_status"] == "done", one["analysis_status"]
     assert one["prompt"] == "极简白底，{{核心主体}} 居中悬浮" and img.exists()
     assert library.templatize_prompt("已经是{{核心主体}}模板")[0] == "已经是{{核心主体}}模板"

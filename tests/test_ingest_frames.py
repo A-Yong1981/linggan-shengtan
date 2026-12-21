@@ -28,7 +28,7 @@ def main():
         "title": "测试水果图", "l1": "AI创作", "l2": "水果店", "l3": "写实",
         "prompt": "砂糖橘特写测试提示词", "keywords": "水果店,砂糖橘",
         "editing_technique": "快剪卡点", "voice_tone": "温柔女声",
-        "subtitle_style": "大字字幕", "sticker_style": "可爱贴纸"})
+        "subtitle_style": "大字字幕", "sticker_style": "可爱贴纸"}, keep_temp_video=False)
     assert item["media_type"] == "image", item
     assert Path(tmp_data, item["preview_path"]).exists(), "预览图不存在"
     assert Path(tmp_data, item["original_path"]).exists(), "原图不存在"

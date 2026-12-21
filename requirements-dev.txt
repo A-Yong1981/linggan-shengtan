@@ -1,4 +1,6 @@
 pytest
 pytest-cov
+# starlette.testclient.TestClient 新版本依赖 httpx 才能用，CI/本地跑 pytest 都需要它
+httpx
 # 仅开发/CI 用，不进生产镜像（生产 requirements.txt 保持不变）。
 # 用法：pip install -r requirements.txt -r requirements-dev.txt && pytest

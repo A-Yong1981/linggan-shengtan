@@ -421,13 +421,22 @@ def _scan_opt_in_tunnels(target_port: int) -> list[dict]:
             rd = d.resolve()
         except Exception:
             rd = d
-        if rd in seen_dirs or not d.is_dir():
+        if rd in seen_dirs:
+            continue
+        try:
+            is_dir = d.is_dir()
+        except OSError:
+            continue
+        if not is_dir:
             continue
         seen_dirs.add(rd)
         for name in ("config.json", "config.yml", "config.yaml", "tunnel.yml", "tunnel.yaml", "frpc.toml", "frpc.ini"):
             cand = d / name
-            if cand.is_file():
-                files_to_check.append(cand)
+            try:
+                if cand.is_file():
+                    files_to_check.append(cand)
+            except OSError:
+                continue
 
     candidates: list[dict] = []
     seen_files: set[Path] = set()
@@ -457,7 +466,14 @@ def _scan_ddns_candidates(target_port: int) -> list[dict]:
             rfp = fp.resolve()
         except Exception:
             rfp = fp
-        if rfp in seen or not fp.is_file():
+        if rfp in seen:
+            continue
+        try:
+            is_file = fp.is_file()
+        except OSError:
+            # 候选路径所在目录没有访问权限（如CI/容器里非root用户探测 /root/... 时）：当作不存在，跳过即可
+            continue
+        if not is_file:
             continue
         seen.add(rfp)
         found.extend(_parse_ddns_go_yaml(fp, target_port))

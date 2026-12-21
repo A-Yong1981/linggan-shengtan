@@ -77,7 +77,9 @@ def main():
         assert client_sess.get(f"{base}/api/storage", timeout=5).status_code == 401
         assert client_sess.get(f"{base}/api/relay", timeout=5).status_code == 401
         r_cs = client_sess.post(f"{base}/api/ai-search", json={"query": "香蕉发黑"}, timeout=5)
-        assert r_cs.status_code == 200 and "prompt" not in (r_cs.json()["recommendations"] or [{}])[0], r_cs.text
+        # v3.8.7 起客户端 AI 搜索默认需要微信认证+创作者审核（见 app/clients.py GUEST_PERMS）；
+        # 未审核的访客一律 403，这条权限+脱敏的完整回归在 test_client_perms.py 的第 6c 节覆盖。
+        assert r_cs.status_code == 403 and r_cs.json()["perm_required"] == "allow_ai_search", r_cs.text
         assert client_sess.get(f"{base}/api/proposals", timeout=5).status_code == 401
         assert client_sess.post(f"{base}/api/items", json={"url": "https://example.com/a.jpg"}, timeout=5).status_code == 401
 
