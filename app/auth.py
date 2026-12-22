@@ -20,6 +20,7 @@ from .session_auth import (  # noqa: F401
     start_setup,
     confirm_setup,
     login,
+    check_session_token,
     check_token,
     logout,
 )
@@ -44,7 +45,7 @@ from .mcp_auth import (  # noqa: F401
 
 __all__ = [
     "SESSION_DAYS", "auth_mode", "is_bound", "new_secret", "otpauth_url", "qr_data_uri",
-    "totp", "verify", "start_setup", "confirm_setup", "login", "check_token", "logout",
+    "totp", "verify", "start_setup", "confirm_setup", "login", "check_session_token", "check_token", "logout",
     "is_creator_password_set", "set_creator_password", "verify_creator_password",
     "create_creator_token", "check_creator_token",
     "agent_token", "mcp_token", "regenerate_mcp_token", "mcp_require_auth", "set_mcp_auth",

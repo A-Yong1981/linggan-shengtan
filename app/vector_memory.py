@@ -193,7 +193,8 @@ def _provider_text_embed(text: str) -> tuple[list[float], str] | None:
             return None
         proto, proxies = cfg.get("protocol"), _build_proxies(cfg)
         if proto == "gemini":
-            r = requests.post(f"{cfg['base_url']}/models/{model}:embedContent?key={cfg['api_key']}",
+            r = requests.post(f"{cfg['base_url']}/models/{model}:embedContent",
+                              headers={"x-goog-api-key": cfg["api_key"]},
                               json={"content": {"parts": [{"text": text[:4000]}]}}, proxies=proxies, timeout=20)
         elif proto == "ollama":
             r = requests.post(f"{cfg['base_url']}/api/embeddings", json={"model": model, "prompt": text[:4000]},
@@ -357,7 +358,7 @@ def _frames_of(it: dict) -> list[tuple[str, str]]:
     return [("image", it.get("preview_path") or it.get("original_path"))] if (it.get("preview_path") or it.get("original_path")) else []
 
 
-def index_item(item: dict) -> None:
+def index_item(item: dict, enqueue_img: bool = True) -> None:
     """文本向量同步写入；图片向量放进后台队列（CLIP 是 CPU 推理，约 1 秒/张）。只索引已完成拆解的素材。"""
     if not item or not item.get("id"):
         return
@@ -381,40 +382,46 @@ def index_item(item: dict) -> None:
         conn.commit()
     finally:
         conn.close()
-    if vector_cfg()["clip_url"]:
+    vcfg = vector_cfg()
+    if vcfg.get("clip_url") and vcfg.get("image_enabled", True) and enqueue_img:
         enqueue_images(item["id"])
 
 
 # ---- 图片向量后台队列 ----
 _IMG_Q: "queue.Queue[str]" = queue.Queue()
+_IMG_LOCK = threading.Lock()
 _IMG_PENDING: set[str] = set()
 _IMG_WORKER = {"started": False, "done": 0, "failed": 0, "last_error": ""}
 
 
 def enqueue_images(item_id: str) -> None:
-    if item_id in _IMG_PENDING:
-        return
-    _IMG_PENDING.add(item_id)
-    _IMG_Q.put(item_id)
+    with _IMG_LOCK:
+        if item_id in _IMG_PENDING:
+            return
+        _IMG_PENDING.add(item_id)
+        _IMG_Q.put(item_id)
     _ensure_worker()
 
 
 def _ensure_worker() -> None:
-    if _IMG_WORKER["started"]:
-        return
-    _IMG_WORKER["started"] = True
+    with _IMG_LOCK:
+        if _IMG_WORKER["started"]:
+            return
+        _IMG_WORKER["started"] = True
     threading.Thread(target=_worker_loop, daemon=True, name="linggan-clip-indexer").start()
 
 
 def _worker_loop() -> None:
     while True:
         iid = _IMG_Q.get()
-        _IMG_PENDING.discard(iid)
+        with _IMG_LOCK:
+            _IMG_PENDING.discard(iid)
         try:
             index_item_images(iid)
         except Exception as e:
-            _IMG_WORKER["failed"] += 1
-            _IMG_WORKER["last_error"] = str(e)[:200]
+            with _IMG_LOCK:
+                _IMG_WORKER["failed"] += 1
+                _IMG_WORKER["last_error"] = str(e)[:200]
 
 
 def index_item_images(item_id: str) -> int:
@@ -476,24 +483,29 @@ def reindex_all(images: bool = True) -> int:
         conn.close()
     n = 0
     for it in db.list_items({}, limit=100000):
-        index_item(it)
+        index_item(it, enqueue_img=images)
         n += 1
     return n
 
 
+_REINDEX_LOCK = threading.Lock()
 _REINDEX = {"running": False, "started_at": "", "indexed": 0}
 
 
 def reindex_in_background(images: bool = True) -> dict:
-    if _REINDEX["running"]:
-        return dict(_REINDEX)
-    _REINDEX.update({"running": True, "started_at": datetime.now().isoformat(timespec="seconds"), "indexed": 0})
+    with _REINDEX_LOCK:
+        if _REINDEX["running"]:
+            return dict(_REINDEX)
+        _REINDEX.update({"running": True, "started_at": datetime.now().isoformat(timespec="seconds"), "indexed": 0})
 
     def run():
         try:
-            _REINDEX["indexed"] = reindex_all(images=images)
+            cnt = reindex_all(images=images)
+            with _REINDEX_LOCK:
+                _REINDEX["indexed"] = cnt
         finally:
-            _REINDEX["running"] = False
+            with _REINDEX_LOCK:
+                _REINDEX["running"] = False
     threading.Thread(target=run, daemon=True, name="linggan-reindex").start()
     return dict(_REINDEX)
 

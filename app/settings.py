@@ -166,6 +166,10 @@ def redact_settings(s: dict[str, Any]) -> dict[str, Any]:
     tk = str(res_cfg.get("tikhub_api_key") or "")
     res_cfg["tikhub_api_key_set"] = bool(tk)
     res_cfg["tikhub_api_key"] = "******" if tk else ""
+    asr_cfg = out.get("asr") or {}
+    asr_k = str(asr_cfg.get("api_key") or "")
+    asr_cfg["api_key_set"] = bool(asr_k)
+    asr_cfg["api_key"] = "******" if asr_k else ""
     ca = out.get("creator_auth") or {}
     out["creator_auth"] = {"password_set": bool(ca.get("password_hash"))}
     ma = out.get("mcp_auth") or {}

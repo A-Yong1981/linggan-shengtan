@@ -61,15 +61,18 @@ def _events_path() -> Path:
 
 
 def _append_event(level: str, module: str, message: str) -> None:
-    try:
-        p = _events_path()
-        lines = p.read_text(encoding="utf-8", errors="ignore").splitlines() if p.is_file() else []
-        lines.append(json.dumps({"ts": _now(), "level": level, "module": module, "message": message[:240]}, ensure_ascii=False))
-        if len(lines) > _MAX_EVENTS:
-            lines = lines[-_MAX_EVENTS:]
-        p.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    except Exception:
-        pass
+    with _LOCK:
+        try:
+            p = _events_path()
+            lines = p.read_text(encoding="utf-8", errors="ignore").splitlines() if p.is_file() else []
+            lines.append(json.dumps({"ts": _now(), "level": level, "module": module, "message": message[:240]}, ensure_ascii=False))
+            if len(lines) > _MAX_EVENTS:
+                lines = lines[-_MAX_EVENTS:]
+            tmp = p.with_name(f"{p.name}.tmp.{threading.get_ident()}")
+            tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            tmp.replace(p)
+        except Exception:
+            pass
 
 
 def recent_events(limit: int = 30) -> list[dict]:
@@ -92,13 +95,15 @@ def recent_events(limit: int = 30) -> list[dict]:
 
 def clear_events() -> dict[str, Any]:
     """清空监控面板历史异常告警记录（v3.7.10）。"""
-    try:
-        p = _events_path()
-        if p.is_file():
-            p.write_text("", encoding="utf-8")
-    except Exception:
-        pass
     with _LOCK:
+        try:
+            p = _events_path()
+            if p.is_file():
+                tmp = p.with_name(f"{p.name}.tmp.{threading.get_ident()}")
+                tmp.write_text("", encoding="utf-8")
+                tmp.replace(p)
+        except Exception:
+            pass
         if _LAST_REPORT:
             _LAST_REPORT["events"] = []
     return {"ok": True, "events": []}
@@ -183,9 +188,9 @@ def _check_ai_llm(deep: bool = False) -> dict[str, Any]:
     t0 = time.monotonic()
     res = test_ai_connection() if deep else fetch_ai_models()
     ms = int((time.monotonic() - t0) * 1000)
-    if res.get("ok"):
+    if res.get("ok") and (deep or res.get("remote_ok", True)):
         return _item("ai", "AI 检索大模型与额度", "ok", f"{st.get('active_label', '')} ({st.get('active_model', '')}) 正常", ms)
-    err = str(res.get("error") or "连接失败")
+    err = str(res.get("error") or res.get("note") or "连接失败")
     low = err.lower()
     if any(k in low for k in ("402", "insufficient", "quota", "balance", "额度", "余额")):
         return _item("ai", "AI 检索大模型与额度", "error", f"API 额度不足或欠费：{err[:140]}", ms, "前往模型厂商控制台充值或更换 API Key")

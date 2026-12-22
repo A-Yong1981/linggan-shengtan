@@ -13,6 +13,7 @@ import os
 import secrets
 import struct
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -20,6 +21,7 @@ from .config import get_data_dir
 from . import mcp_auth
 
 SESSION_DAYS = int(os.environ.get("LINGGAN_SESSION_DAYS", "7") or 7)
+_LOCK = threading.Lock()
 
 
 def _auth_file() -> Path:
@@ -46,10 +48,13 @@ def _save(d: dict) -> None:
     data_dir = get_data_dir()
     auth_file = _auth_file()
     data_dir.mkdir(parents=True, exist_ok=True)
-    tmp = auth_file.with_suffix(".tmp")
+    tmp = auth_file.with_name(f"{auth_file.name}.tmp.{os.getpid()}.{threading.get_ident()}")
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(d, f, ensure_ascii=False)
-    os.chmod(tmp, 0o600)
+    try:
+        os.chmod(tmp, 0o600)
+    except Exception:
+        pass
     os.replace(tmp, auth_file)
     try:
         os.chmod(auth_file, 0o600)
@@ -106,41 +111,54 @@ def verify(secret: str, code: str) -> bool:
 
 def start_setup() -> dict:
     """初次绑定或换绑第一步：生成待绑定密钥，不立即生效。"""
-    d = _load()
-    pending = new_secret()
-    d["pending_secret"] = pending
-    _save(d)
+    with _LOCK:
+        d = _load()
+        pending = new_secret()
+        d["pending_secret"] = pending
+        _save(d)
     return {"secret": pending, "otpauth_url": otpauth_url(pending),
             "qr": qr_data_uri(pending)}
 
 
 def confirm_setup(code: str) -> bool:
     """用新密钥算的码验证，通过后待绑定密钥才转正，旧密钥立即作废。"""
-    d = _load()
-    pending = d.get("pending_secret", "")
-    if not pending or not verify(pending, code):
-        return False
-    d["secret"] = pending
-    d.pop("pending_secret", None)
-    d["sessions"] = {}  # 换绑后旧会话全部作废
-    _save(d)
-    return True
+    with _LOCK:
+        d = _load()
+        pending = d.get("pending_secret", "")
+        if not pending or not verify(pending, code):
+            return False
+        d["secret"] = pending
+        d.pop("pending_secret", None)
+        d["sessions"] = {}  # 换绑后旧会话全部作废
+        _save(d)
+        return True
 
 
 def login(code: str) -> str | None:
     """登录成功返回会话 token，失败返回 None。"""
-    d = _load()
-    if not d.get("secret") or not verify(d["secret"], code):
-        return None
-    token = secrets.token_urlsafe(32)
-    sessions = d.get("sessions") or {}
-    sessions[token] = int(time.time()) + SESSION_DAYS * 86400
-    # 清掉过期会话
-    now = int(time.time())
-    sessions = {k: v for k, v in sessions.items() if v > now}
-    d["sessions"] = sessions
-    _save(d)
-    return token
+    with _LOCK:
+        d = _load()
+        if not d.get("secret") or not verify(d["secret"], code):
+            return None
+        token = secrets.token_urlsafe(32)
+        sessions = d.get("sessions") or {}
+        sessions[token] = int(time.time()) + SESSION_DAYS * 86400
+        # 清掉过期会话
+        now = int(time.time())
+        sessions = {k: v for k, v in sessions.items() if v > now}
+        d["sessions"] = sessions
+        _save(d)
+        return token
+
+
+def check_session_token(token: str | None) -> bool:
+    """仅校验 OTP 会话令牌（不接受单平台 MCP 客户端令牌，避免单平台 MCP 令牌越权进入创作者管理台）。"""
+    if not token:
+        return False
+    with _LOCK:
+        d = _load()
+    exp = (d.get("sessions") or {}).get(token)
+    return bool(exp and exp > int(time.time()))
 
 
 def check_token(token: str | None) -> bool:
@@ -154,16 +172,15 @@ def check_token(token: str | None) -> bool:
         return True
     if mcp_auth.token_label(token):
         return True
-    d = _load()
-    exp = (d.get("sessions") or {}).get(token)
-    return bool(exp and exp > int(time.time()))
+    return check_session_token(token)
 
 
 def logout(token: str | None) -> None:
     if not token:
         return
-    d = _load()
-    sessions = d.get("sessions") or {}
-    sessions.pop(token, None)
-    d["sessions"] = sessions
-    _save(d)
+    with _LOCK:
+        d = _load()
+        sessions = d.get("sessions") or {}
+        sessions.pop(token, None)
+        d["sessions"] = sessions
+        _save(d)

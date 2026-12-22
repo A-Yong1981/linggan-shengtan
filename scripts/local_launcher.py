@@ -1,4 +1,4 @@
-"""灵感圣坛 · 本地启动器（Windows 双击 本地启动器.bat 运行）
+r"""灵感圣坛 · 本地启动器（Windows 双击 本地启动器.bat 运行）
 
   1. 正式启动       data\ 素材库，监听 0.0.0.0:8080（局域网 / MCP 可连），自动打开网页
   2. 测试模式       独立的 data-test\，端口 8090，绝不碰正式素材；只复制 AI / 向量 / 解析配置
@@ -181,7 +181,7 @@ def run_tests() -> None:
             say(f"  ▶ {f.name} …")
             t0 = time.time()
             try:
-                p = subprocess.run([PY, str(f)], cwd=str(ROOT), env=env, capture_output=True, text=True,
+                p = subprocess.run([PY, "-m", "pytest", str(f), "-q"], cwd=str(ROOT), env=env, capture_output=True, text=True,
                                    encoding="utf-8", errors="replace", timeout=600)
                 ok, out = p.returncode == 0, (p.stdout or "") + (p.stderr or "")
             except subprocess.TimeoutExpired:

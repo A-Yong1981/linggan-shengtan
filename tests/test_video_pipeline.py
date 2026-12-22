@@ -114,9 +114,9 @@ def main():
                                                       "proxy_mode": "none"}, timeout=5)
 
         # 1. 丢个灵感（分享口令）→ 入队不下载
-        share = "9.48 复制打开小红书，看看【水果店爆款】 https://www.xiaohongshu.com/explore/abc123/ 砂糖橘"
+        share = "【水果店爆款】 https://www.bilibili.com/video/BV1xx411c7mD 砂糖橘"
         q = requests.post(f"{base}/api/items", data={"url": share}, timeout=10).json()
-        assert q["ok"] and q["analysis_status"] == "queued" and q["source_url"] == "https://www.xiaohongshu.com/explore/abc123/", q
+        assert q["ok"] and q["analysis_status"] == "queued" and q["source_url"] == "https://www.bilibili.com/video/BV1xx411c7mD", q
 
         # 2. 只能看图的智能体领取 → 下载、抽 3 帧、立即删临时视频
         c1 = mcp("claim_inspiration", {"id": q["id"], "analysis_capability": "images"})

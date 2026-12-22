@@ -2,6 +2,10 @@
 (function () {
   const LS_TOKEN = 'lg_client_token';
   const LS_PORTRAIT = 'lg_mobile_portrait';
+  const esc = (s) => String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  let _defaultAllDone = false;
 
   // 客户令牌：所有 /api 请求自动带上 X-Client-Token，后端按该客户的审核状态与权限下发字段
   const _fetchPrev = window.fetch.bind(window);
@@ -33,7 +37,8 @@
       }
     }
     const qs = new URLSearchParams(location.search);
-    if (!qs.get('media')) {
+    if (!_defaultAllDone && !qs.get('media')) {
+      _defaultAllDone = true;
       [tabImg, tabVid].forEach(el => el && el.classList.remove('on'));
       if (tabAll) tabAll.classList.add('on');
       if (typeof window.setMedia === 'function') {
@@ -95,54 +100,71 @@
       const stMap = { pending: '⏳ 待审核', approved: '✅ 已通过', rejected: '❌ 已拒绝', disabled: '🚫 已禁用' };
       box.innerHTML = rows.map(c => {
         const p = c.perms || {};
+        const cid = esc(c.id);
+        const nick = esc(c.nickname || c.wechat_id);
+        const wx = esc(c.wechat_id);
+        const stLabel = esc(stMap[c.status] || c.status);
+        const noteHtml = c.note ? `<div style="font-size:12px;color:#64748b">备注：${esc(c.note)}</div>` : '';
         return `
-          <div class="client-admin-row" data-cid="${c.id}">
+          <div class="client-admin-row" data-cid="${cid}">
             <div class="client-admin-top">
               <div>
-                <b>${c.nickname || c.wechat_id}</b>
-                <span style="font-size:12px;color:#475569">（微信：${c.wechat_id}）</span>
-                <span style="font-size:12px;font-weight:700;margin-left:6px">${stMap[c.status] || c.status}</span>
+                <b>${nick}</b>
+                <span style="font-size:12px;color:#475569">（微信：${wx}）</span>
+                <span style="font-size:12px;font-weight:700;margin-left:6px">${stLabel}</span>
               </div>
               <div style="display:flex;gap:6px">
-                <button type="button" class="set-btn" style="padding:4px 12px;font-size:12px;background:#16a34a;color:#fff;border:none;border-radius:6px;cursor:pointer" onclick="window.__lgReviewClient('${c.id}','approved')">通过</button>
-                <button type="button" class="set-btn" style="padding:4px 12px;font-size:12px;background:#dc2626;color:#fff;border:none;border-radius:6px;cursor:pointer" onclick="window.__lgReviewClient('${c.id}','rejected')">拒绝</button>
-                <button type="button" class="set-btn" style="padding:4px 10px;font-size:12px;border-radius:6px;cursor:pointer" onclick="window.__lgDeleteClient('${c.id}')">删除</button>
+                <button type="button" class="set-btn" style="padding:4px 12px;font-size:12px;background:#16a34a;color:#fff;border:none;border-radius:6px;cursor:pointer" onclick="window.__lgReviewClient('${cid}','approved')">通过</button>
+                <button type="button" class="set-btn" style="padding:4px 12px;font-size:12px;background:#dc2626;color:#fff;border:none;border-radius:6px;cursor:pointer" onclick="window.__lgReviewClient('${cid}','rejected')">拒绝</button>
+                <button type="button" class="set-btn" style="padding:4px 10px;font-size:12px;border-radius:6px;cursor:pointer" onclick="window.__lgDeleteClient('${cid}')">删除</button>
               </div>
             </div>
-            ${c.note ? `<div style="font-size:12px;color:#64748b">备注：${c.note}</div>` : ''}
+            ${noteHtml}
             <div class="client-admin-perms">
-              <label><input type="checkbox" ${p.allow_shooting ? 'checked' : ''} onchange="window.__lgTogglePerm('${c.id}','allow_shooting',this.checked)"> 开放「实拍拍摄方案」</label>
-              <label><input type="checkbox" ${p.allow_ai_prompts ? 'checked' : ''} onchange="window.__lgTogglePerm('${c.id}','allow_ai_prompts',this.checked)"> 开放「AI视频/图片提示词」</label>
-              <label title="大白话搜索会调用大模型，消耗 token"><input type="checkbox" ${p.allow_ai_search ? 'checked' : ''} onchange="window.__lgTogglePerm('${c.id}','allow_ai_search',this.checked)"> 开放「✨ AI 搜索」</label>
-              <label title="以图搜图会占用图文向量服务"><input type="checkbox" ${p.allow_image_search ? 'checked' : ''} onchange="window.__lgTogglePerm('${c.id}','allow_image_search',this.checked)"> 开放「📷 以图搜图」</label>
+              <label><input type="checkbox" ${p.allow_shooting ? 'checked' : ''} onchange="window.__lgTogglePerm('${cid}','allow_shooting',this.checked)"> 开放「实拍拍摄方案」</label>
+              <label><input type="checkbox" ${p.allow_ai_prompts ? 'checked' : ''} onchange="window.__lgTogglePerm('${cid}','allow_ai_prompts',this.checked)"> 开放「AI视频/图片提示词」</label>
+              <label title="大白话搜索会调用大模型，消耗 token"><input type="checkbox" ${p.allow_ai_search ? 'checked' : ''} onchange="window.__lgTogglePerm('${cid}','allow_ai_search',this.checked)"> 开放「✨ AI 搜索」</label>
+              <label title="以图搜图会占用图文向量服务"><input type="checkbox" ${p.allow_image_search ? 'checked' : ''} onchange="window.__lgTogglePerm('${cid}','allow_image_search',this.checked)"> 开放「📷 以图搜图」</label>
               <span style="color:#94a3b8">🔒 剪辑工作流：永久锁定不开放</span>
             </div>
           </div>`;
       }).join('');
     } catch (e) {
-      box.innerHTML = '<div style="font-size:13px;color:#dc2626">加载失败：' + e + '</div>';
+      box.innerHTML = '<div style="font-size:13px;color:#dc2626">加载失败：' + esc(e) + '</div>';
     }
   }
 
   window.__lgReviewClient = async (cid, status) => {
-    await fetch(`/api/clients/${cid}/review`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status })
-    });
-    loadAdminClients();
+    try {
+      const r = await fetch(`/api/clients/${encodeURIComponent(cid)}/review`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status })
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d.ok) { alert(d.error || `审核失败（HTTP ${r.status}）`); return; }
+      loadAdminClients();
+    } catch (e) { alert('审核请求失败：' + e); }
   };
   window.__lgTogglePerm = async (cid, key, val) => {
-    await fetch(`/api/clients/${cid}/review`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ perms: { [key]: val } })
-    });
+    try {
+      const r = await fetch(`/api/clients/${encodeURIComponent(cid)}/review`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ perms: { [key]: val } })
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d.ok) { alert(d.error || `权限更新失败（HTTP ${r.status}）`); loadAdminClients(); }
+    } catch (e) { alert('权限更新失败：' + e); loadAdminClients(); }
   };
   window.__lgDeleteClient = async (cid) => {
     if (!confirm('确定删除该客户记录吗？')) return;
-    await fetch(`/api/clients/${cid}`, { method: 'DELETE' });
-    loadAdminClients();
+    try {
+      const r = await fetch(`/api/clients/${encodeURIComponent(cid)}`, { method: 'DELETE' });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d.ok) { alert(d.error || `删除失败（HTTP ${r.status}）`); return; }
+      loadAdminClients();
+    } catch (e) { alert('删除请求失败：' + e); }
   };
 
   function injectAdminClientsTab(rebuild) {
@@ -284,7 +306,7 @@
         const p = window.__LG_CLIENT_PERMS__;
         bar.innerHTML = `
           <div>
-            <div><b>✅ 已认证客户：</b>${d.nickname || d.wechat_id}</div>
+            <div><b>✅ 已认证客户：</b>${esc(d.nickname || d.wechat_id)}</div>
             <div class="cab-badges">
               <span class="cab-badge ${p.allow_shooting ? '' : 'locked'}">${p.allow_shooting ? '✅ 实拍拍摄方案' : '🔒 实拍方案未开放'}</span>
               <span class="cab-badge ${p.allow_ai_prompts ? '' : 'locked'}">${p.allow_ai_prompts ? '✅ AI生成提示词' : '🔒 AI提示词未开放'}</span>
@@ -295,7 +317,7 @@
           </div>`;
       } else if (d.status === 'pending') {
         bar.innerHTML = `
-          <div><b>⏳ 审核中：</b>微信号 ${d.wechat_id || ''} 正在等待创作者通过</div>
+          <div><b>⏳ 审核中：</b>微信号 ${esc(d.wechat_id || '')} 正在等待创作者通过</div>
           <button type="button" class="cab-btn" onclick="location.reload()">刷新状态</button>`;
       } else {
         bar.innerHTML = `

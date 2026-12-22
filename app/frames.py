@@ -11,6 +11,9 @@ class FFmpegMissing(RuntimeError):
 
 
 def _find_bin(name: str) -> str:
+    env = os.environ.get(f"LINGGAN_{name.upper()}", "").strip()
+    if env and Path(env).is_file():
+        return env
     hit = shutil.which(name)
     if hit:
         return hit
@@ -22,9 +25,6 @@ def _find_bin(name: str) -> str:
                     return str(cand)
     except Exception:
         pass
-    env = os.environ.get(f"LINGGAN_{name.upper()}", "").strip()
-    if env and Path(env).is_file():
-        return env
     raise FFmpegMissing(f"没找到 {name}：请安装 ffmpeg 并加入 PATH，或把 {name}.exe 放到程序目录")
 
 
@@ -40,9 +40,12 @@ def ffmpeg_available() -> bool:
 def get_duration(video_path: Path) -> float:
     import subprocess
     cmd = [_find_bin("ffprobe"), "-v", "error", "-show_entries", "format=duration", "-of", "json", str(video_path)]
-    out = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
-    data = json.loads(out.stdout or "{}")
-    return float(data.get("format", {}).get("duration") or 0)
+    try:
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+        data = json.loads(out.stdout or "{}")
+        return float(data.get("format", {}).get("duration") or 0)
+    except Exception:
+        return 0.0
 
 
 def extract_frames(video_path: Path, out_dir: Path) -> dict:
@@ -61,10 +64,18 @@ def extract_frames(video_path: Path, out_dir: Path) -> dict:
     result = {"duration": round(duration, 2)}
     for key, sec in points.items():
         out_file = out_dir / f"{key.replace('frame_', '')}.jpg"
-        cmd = [ffmpeg, "-y", "-ss", str(round(sec, 3)), "-i", str(video_path),
-               "-frames:v", "1", "-vf", "scale=-2:720", "-q:v", "2", str(out_file)]
-        subprocess.run(cmd, capture_output=True, timeout=120, check=True)
-        result[key] = str(out_file)
+        out_file.unlink(missing_ok=True)
+        for try_sec in (sec, max(0.0, sec - 0.5), 0.0):
+            cmd = [ffmpeg, "-y", "-ss", str(round(try_sec, 3)), "-i", str(video_path),
+                   "-frames:v", "1", "-vf", "scale=-2:720", "-q:v", "2", str(out_file)]
+            try:
+                subprocess.run(cmd, capture_output=True, timeout=120, check=True)
+            except Exception:
+                continue
+            if out_file.is_file() and out_file.stat().st_size > 0:
+                break
+        if out_file.is_file() and out_file.stat().st_size > 0:
+            result[key] = str(out_file)
     return result
 
 

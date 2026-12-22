@@ -5,11 +5,12 @@
 从 app/main.py 原样搬运，逻辑不变。
 """
 import hmac
+import ipaddress
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
-from . import auth, mcp_audit
+from . import auth
 from .clients import client_view as _client_view, perms_for_request as _client_perms_of
 from .relay import build_integration_payload, enrich_item_urls
 
@@ -27,12 +28,26 @@ def token_of(request: Request) -> str | None:
     return request.cookies.get("linggan_session")
 
 
+def _is_trusted_proxy(peer_host: str) -> bool:
+    if not peer_host or peer_host in ("127.0.0.1", "::1", "localhost", "testclient"):
+        return True
+    try:
+        ip = ipaddress.ip_address(peer_host)
+        return ip.is_loopback or ip.is_private
+    except ValueError:
+        return False
+
+
 def client_ip(request: Request) -> str:
-    return (
-        request.headers.get("cf-connecting-ip")
-        or (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
-        or (request.client.host if request.client else "")
-    )
+    peer = (request.client.host if request.client else "") or ""
+    if _is_trusted_proxy(peer):
+        forwarded = (
+            request.headers.get("cf-connecting-ip")
+            or (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+        )
+        if forwarded:
+            return forwarded
+    return peer
 
 
 def agent_token_valid(request: Request) -> bool:
@@ -73,7 +88,7 @@ def creator_authed(request: Request) -> bool:
     if agent_token_valid(request):
         return True
     if otp_active():
-        return auth.check_token(token_of(request))
+        return auth.check_session_token(token_of(request))
     if not auth.is_creator_password_set():
         return is_local_request(request)
     return auth.check_creator_token(creator_token_of(request))

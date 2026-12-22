@@ -246,7 +246,7 @@ def _skills_line(sm: dict) -> str:
     return line
 
 
-@lru_cache(maxsize=1)
+@lru_cache(maxsize=8)
 def _load_dir(path: str) -> dict[str, dict]:
     out: dict[str, dict] = {}
     for p in sorted(Path(path).glob("*.json")):
@@ -456,7 +456,8 @@ def score_prompt_quality(text: str, model_key: str = "", negative: str = "") -> 
     if not has_placeholder:
         score -= 20
         issues.append("没有 {{占位符}}，可能把具体品牌/店铺写死了，无法直接套壳复用")
-    hit_slots = [k for k, words in _SLOT_HINTS.items() if any(w in t for w in words)]
+    t_low = t.lower()
+    hit_slots = [k for k, words in _SLOT_HINTS.items() if any(w.lower() in t_low for w in words)]
     slot_coverage = len(hit_slots) / len(_SLOT_HINTS)
     if slot_coverage < 0.5:
         score -= 20
@@ -471,11 +472,12 @@ def score_prompt_quality(text: str, model_key: str = "", negative: str = "") -> 
         score -= 15
         issues.append(f"{m['name']} 支持负向提示词但未填写，建议补充防崩坏负向词")
     elif neg_supported and negative:
-        bad_cov = sum(1 for kw in ("手", "hand", "文字", "text", "水印", "watermark") if kw in negative)
+        neg_low = negative.lower()
+        bad_cov = sum(1 for kw in ("手", "hand", "文字", "text", "水印", "watermark") if kw in neg_low)
         if bad_cov == 0:
             score -= 5
             issues.append("负向提示词未覆盖常见崩坏点（畸形手指/乱码文字/水印），建议补充")
-    hit_bad = [w for w in _QUALITY_BAD_WORDS if w in t]
+    hit_bad = [w for w in _QUALITY_BAD_WORDS if w.lower() in t_low]
     if hit_bad:
         score -= 10 * len(hit_bad)
         issues.append("出现空泛形容词（" + "、".join(hit_bad) + "），建议换成具体做法/参数")
@@ -856,6 +858,9 @@ def apply_prompt_rules(item: dict, data: dict, actor: str = "agent") -> dict:
         else:
             had_prompt = bool(str(item.get("prompt") or "").strip())
             item["prompt"] = new_prompt
+            if actor == "creator" and orig and new_prompt:
+                item["original_prompt"] = new_prompt
+                orig = new_prompt
             if actor == "creator" and data.get("prompt_source"):
                 item["prompt_source"] = str(data["prompt_source"])
             elif not had_prompt or not item.get("prompt_source"):

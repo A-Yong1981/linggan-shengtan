@@ -1,5 +1,5 @@
 <view class="wrap" wx:if="{{item}}">
-  <image class="hero" src="{{item.cover_url || item.frame_start}}" mode="aspectFit" />
+  <image class="hero" src="{{item.preview_url || item.frame_middle_url || item.frame_start_url || item.cover_url}}" mode="aspectFit" />
   <view class="sec">
     <text class="h1">{{item.title}}</text>
     <text class="sub">{{item.theme || ''}}</text>

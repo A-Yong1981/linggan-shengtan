@@ -12,6 +12,7 @@ import sys
 import time
 
 from . import auth
+from .config import VERSION
 from .mcp_audit import record_mcp_event, remember_agent_name, resolve_agent_label
 from .mcp_tools import PROMPTS, TOOLS, WORKFLOW_TEXT, call_tool
 from .relay import build_integration_payload
@@ -25,7 +26,7 @@ def negotiate_protocol(requested) -> str:
     return r if r in SUPPORTED_PROTOCOLS else SUPPORTED_PROTOCOLS[0]
 
 
-SERVER_INFO = {"name": "linggan-shengtan", "title": "灵感圣坛", "version": "3.1.0"}
+SERVER_INFO = {"name": "linggan-shengtan", "title": "灵感圣坛", "version": VERSION}
 
 def handle(
     req: dict,
@@ -34,9 +35,15 @@ def handle(
     client_ip: str = "",
     transport: str = "streamable-http",
 ) -> dict | None:
+    if not isinstance(req, dict):
+        return {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request: body must be a JSON object"}}
     method = req.get("method", "")
+    has_id = "id" in req
     rid = req.get("id")
-    params = req.get("params") or {}
+    raw_params = req.get("params")
+    if raw_params is not None and not isinstance(raw_params, dict):
+        return {"jsonrpc": "2.0", "id": rid, "error": {"code": -32602, "message": "Invalid params: must be an object"}}
+    params = raw_params or {}
     t0 = time.monotonic()
     norm_h = {str(k).lower(): str(v) for k, v in dict(request_headers or {}).items()}
     ua = norm_h.get("user-agent", "")
@@ -102,7 +109,9 @@ def handle(
         return {"jsonrpc": "2.0", "id": rid, "result": {"prompts": PROMPTS}}
     if method == "prompts/get":
         pname = params.get("name") or PROMPTS[0]["name"]
-        pdef = next((p for p in PROMPTS if p["name"] == pname), PROMPTS[0])
+        pdef = next((p for p in PROMPTS if p["name"] == pname), None)
+        if pdef is None:
+            return {"jsonrpc": "2.0", "id": rid, "error": {"code": -32602, "message": f"未知 prompt：{pname}"}}
         pargs = params.get("arguments") or {}
         if pname == "video_skeleton_prompt":
             from .ingest import build_video_analysis_prompt
@@ -145,7 +154,7 @@ def handle(
             return {"jsonrpc": "2.0", "id": rid, "result": {
                 "isError": True,
                 "content": [{"type": "text", "text": json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False)}]}}
-    if rid is not None:
+    if has_id:
         record_mcp_event(
             agent=agent_label, ip=client_ip, transport=transport, method=method,
             status="error", duration_ms=int((time.monotonic() - t0) * 1000), detail=f"未知方法：{method}",
@@ -161,8 +170,18 @@ def run_stdio() -> None:
         try:
             req = json.loads(line)
         except Exception:
+            err = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}
+            sys.stdout.write(json.dumps(err, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
             continue
-        resp = handle(req, client_ip="local-stdio", transport="stdio")
+        if isinstance(req, list):
+            if not req:
+                resp = {"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request: empty batch"}}
+            else:
+                resps = [r for r in (handle(item, client_ip="local-stdio", transport="stdio") for item in req) if r is not None]
+                resp = resps if resps else None
+        else:
+            resp = handle(req, client_ip="local-stdio", transport="stdio")
         if resp is not None:
             sys.stdout.write(json.dumps(resp, ensure_ascii=False) + "\n")
             sys.stdout.flush()

@@ -36,14 +36,32 @@ L1_RENAMES = {"电商视觉": ("虚实合成", "hybrid"), "视频剪辑": ("实�
 PENDING_STATUSES = ("queued", "ready", "claimed", "failed")
 
 
+_INIT_DONE_PATHS: set[str] = set()
+
+
 def connect() -> sqlite3.Connection:
     ensure_dirs()
     conn = sqlite3.connect(str(get_db_path()), timeout=30)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=30000")
+    conn.execute("PRAGMA recursive_triggers=ON")
     return conn
 
 
-def init_db() -> None:
+def _ensure_init() -> None:
+    db_path = get_db_path()
+    key = str(db_path.resolve())
+    if key in _INIT_DONE_PATHS and db_path.is_file():
+        return
+    init_db()
+
+
+def init_db(force: bool = True) -> None:
+    db_path = get_db_path()
+    key = str(db_path.resolve())
+    if not force and key in _INIT_DONE_PATHS and db_path.is_file():
+        return
     conn = connect()
     try:
         conn.execute("""CREATE TABLE IF NOT EXISTS items (
@@ -62,10 +80,16 @@ def init_db() -> None:
             if col not in cols:
                 conn.execute(f"ALTER TABLE items ADD COLUMN {col} TEXT")
         fts_cols = [r[1] for r in conn.execute("PRAGMA table_info(items_fts)").fetchall()]
+        need_fts_rebuild = False
         if fts_cols and "theme" not in fts_cols:
             conn.execute("DROP TRIGGER IF EXISTS items_ai")
             conn.execute("DROP TRIGGER IF EXISTS items_ad")
+            conn.execute("DROP TRIGGER IF EXISTS items_au")
             conn.execute("DROP TABLE IF EXISTS items_fts")
+            need_fts_rebuild = True
+        elif not fts_cols:
+            if conn.execute("SELECT 1 FROM items LIMIT 1").fetchone():
+                need_fts_rebuild = True
         conn.execute("""CREATE VIRTUAL TABLE IF NOT EXISTS items_fts USING fts5(
             id UNINDEXED, title, theme, prompt, keywords, tags, author, l1, l2, l3,
             content='items', content_rowid='rowid', tokenize='unicode61'
@@ -78,7 +102,13 @@ def init_db() -> None:
             INSERT INTO items_fts(items_fts, rowid, id, title, theme, prompt, keywords, tags, author, l1, l2, l3)
             VALUES ('delete', old.rowid, old.id, old.title, old.theme, old.prompt, old.keywords, old.tags, old.author, old.l1, old.l2, old.l3);
         END""")
-        if fts_cols and "theme" not in fts_cols:
+        conn.execute("""CREATE TRIGGER IF NOT EXISTS items_au AFTER UPDATE ON items BEGIN
+            INSERT INTO items_fts(items_fts, rowid, id, title, theme, prompt, keywords, tags, author, l1, l2, l3)
+            VALUES ('delete', old.rowid, old.id, old.title, old.theme, old.prompt, old.keywords, old.tags, old.author, old.l1, old.l2, old.l3);
+            INSERT INTO items_fts(rowid, id, title, theme, prompt, keywords, tags, author, l1, l2, l3)
+            VALUES (new.rowid, new.id, new.title, new.theme, new.prompt, new.keywords, new.tags, new.author, new.l1, new.l2, new.l3);
+        END""")
+        if need_fts_rebuild:
             conn.execute("INSERT INTO items_fts(items_fts) VALUES('rebuild')")
         # 一层分类改名：电商视觉 → 虚实合成（老数据平滑迁移）
         migrated = False
@@ -103,6 +133,7 @@ def init_db() -> None:
         )""")
         conn.execute("CREATE INDEX IF NOT EXISTS idx_imgvec_item ON image_vectors(item_id)")
         conn.commit()
+        _INIT_DONE_PATHS.add(key)
     finally:
         conn.close()
 
@@ -133,7 +164,7 @@ def _list_to_str(v) -> str:
 
 
 def upsert_item(item: dict) -> dict:
-    init_db()
+    _ensure_init()
     conn = connect()
     try:
         data = {k: item.get(k, "") for k in FIELDS}
@@ -167,7 +198,7 @@ def upsert_item(item: dict) -> dict:
 
 
 def delete_item(item_id: str) -> bool:
-    init_db()
+    _ensure_init()
     conn = connect()
     try:
         cur = conn.execute("DELETE FROM items WHERE id=?", (item_id,))
@@ -180,7 +211,7 @@ def delete_item(item_id: str) -> bool:
 
 
 def get_item(item_id: str) -> dict:
-    init_db()
+    _ensure_init()
     conn = connect()
     try:
         row = conn.execute("SELECT * FROM items WHERE id=?", (item_id,)).fetchone()
@@ -190,16 +221,22 @@ def get_item(item_id: str) -> dict:
 
 
 def get_items(ids: list[str]) -> list[dict]:
-    out = []
-    for i in ids or []:
-        it = get_item(str(i))
-        if it:
-            out.append(it)
-    return out
+    clean = [str(i) for i in (ids or []) if str(i)]
+    if not clean:
+        return []
+    _ensure_init()
+    conn = connect()
+    try:
+        ph = ",".join("?" for _ in clean)
+        rows = conn.execute(f"SELECT * FROM items WHERE id IN ({ph})", clean).fetchall()
+        by_id = {r["id"]: _row_to_dict(r) for r in rows}
+        return [by_id[i] for i in clean if i in by_id]
+    finally:
+        conn.close()
 
 
 def count_items(only_done: bool = False) -> int:
-    init_db()
+    _ensure_init()
     conn = connect()
     try:
         if only_done:
@@ -258,7 +295,7 @@ def list_items(filters: dict | None = None, limit: int = 100) -> list[dict]:
              q 多词检索（FTS5 命中 ∪ 每个词 LIKE 命中，中文短语也能搜到）；
              status: 'done'（默认给客户用，只看已拆解完成）/ 'pending'（待智能体处理）/ 'all'。
     """
-    init_db()
+    _ensure_init()
     filters = filters or {}
     conn = connect()
     try:
@@ -301,8 +338,10 @@ def list_items(filters: dict | None = None, limit: int = 100) -> list[dict]:
                 ors.append("id IN (" + ",".join("?" for _ in fts_ids) + ")")
                 args.extend(fts_ids)
             sql += " AND (" + " OR ".join(ors) + ")"
+        lim = int(limit or 100)
+        fetch_lim = max(lim * 4, 200) if q else lim
         sql += " ORDER BY created_at DESC LIMIT ?"
-        args.append(int(limit or 100))
+        args.append(fetch_lim)
         rows = conn.execute(sql, args).fetchall()
         items = [_row_to_dict(r) for r in rows]
         if q and len(items) > 1:
@@ -312,7 +351,7 @@ def list_items(filters: dict | None = None, limit: int = 100) -> list[dict]:
             def score(it: dict) -> float:
                 return relevance_score(it, score_terms)
             items.sort(key=score, reverse=True)
-        return items
+        return items[:lim]
     finally:
         conn.close()
 

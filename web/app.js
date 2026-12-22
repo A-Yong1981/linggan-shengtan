@@ -186,7 +186,7 @@ function closeSettingsModal(){
   if(m) m.style.display = 'none';
 }
 function escHtml(s){
-  return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
 }
 async function copyToClipboard(text, okMsg, msgElId){
   const val = String(text ?? '');
@@ -548,17 +548,17 @@ async function saveRelaySettings(forceMode){
   if(msg) msg.textContent = '已切换并应用到 MCP 与 API 配置';
 }
 function copyMcpUrl(){
-  copyToClipboard(relayInfo?.mcp_url || '', '已复制 MCP 地址', 'relayCopyMsg');
+  copyToClipboard(relayInfo?.mcp_url || '', '已复制 MCP 地址', 'relaySaveMsg');
 }
 function copyMcpToken(){
-  copyToClipboard((relayInfo?.mcp_auth && relayInfo.mcp_auth.token) || '', '已复制 MCP 接入密钥', 'relayCopyMsg');
+  copyToClipboard((relayInfo?.mcp_auth && relayInfo.mcp_auth.token) || '', '已复制 MCP 接入密钥', 'relaySaveMsg');
 }
 function copyRelayConfig(){
   if(!relayInfo){
     alert('配置还在加载中，请稍后再试');
     return;
   }
-  copyToClipboard(JSON.stringify(relayInfo.mcp_client_config || {}, null, 2), '已复制远程 MCP 客户端配置', 'relayCopyMsg');
+  copyToClipboard(JSON.stringify(relayInfo.mcp_client_config || {}, null, 2), '已复制远程 MCP 客户端配置', 'relaySaveMsg');
 }
 async function toggleMcpAuth(requireAuth){
   const r = await fetch('/api/mcp-auth', {
@@ -932,7 +932,7 @@ async function loadAutostart(){
     box.innerHTML = `<b>🚀 Windows 开机自启（启动后自动最小化到任务栏）：</b>
       <span style="color:${d.enabled?'#16a34a':'#64748b'};font-weight:600">${d.enabled?'已开启':'未开启'}</span>
       <button type="button" onclick="toggleAutostart(${!d.enabled})" style="margin-left:8px;padding:3px 10px;border-radius:6px;border:1px solid #cbd5e1;cursor:pointer">${d.enabled?'关闭开机自启':'开启开机自启'}</button>
-      <div style="font-size:12px;color:#64748b;margin-top:4px">启动项路径：<code>${d.vbs_path||''}</code></div>`;
+      <div style="font-size:12px;color:#64748b;margin-top:4px">启动项路径：<code>${escHtml(d.vbs_path||'')}</code></div>`;
   }catch(e){}
 }
 async function toggleAutostart(enable){
@@ -1184,8 +1184,37 @@ async function show(id){
       <div id="packOut"></div>
       <p class="muted">已由智能体写好的模型：${Object.keys(it.recreate_prompts||{}).map(escHtml).join('、')||'无'} ｜ 软件工作流：${Object.keys(it.edit_workflows||{}).map(escHtml).join('、')||'无'}</p>
       <p class="muted">本地路径：${escHtml(it.rel_path||'')}</p>
-      <p><button type="button" class="btn-ghost" onclick="deleteItem('${escHtml(it.id)}')">🗑 删除素材</button></p>
+      <p style="display:flex;gap:8px;flex-wrap:wrap">
+        <a class="btn-ghost" href="/api/items/${encodeURIComponent(it.id)}/export.motion" download>📦 导出 .motion 模板</a>
+        <button type="button" class="btn-ghost" onclick="deleteItem('${escHtml(it.id)}')">🗑 删除素材</button>
+      </p>
     </div>`;
+  }else{
+    const cp = it._client_perms || window.__LG_CLIENT_PERMS__ || {};
+    const sl = it.analysis_slots || {};
+    const parts = [];
+    if(cp.allow_shooting && (sl.shooting || sl.storyboard_template || sl.hook_formula)){
+      const sh = sl.shooting || {};
+      const lines = [];
+      if(sl.hook_formula) lines.push(`<div><b>🎯 黄金钩子公式：</b>${escHtml(sl.hook_formula)}</div>`);
+      if(sl.storyboard_template) lines.push(`<div><b>🎞️ 分镜骨架：</b><pre style="margin:4px 0">${escHtml(sl.storyboard_template)}</pre></div>`);
+      if(sh.camera_setup) lines.push(`<div><b>🎥 机位与运镜：</b>${escHtml(sh.camera_setup)}</div>`);
+      if(sh.scene_lighting) lines.push(`<div><b>💡 场景与布光：</b>${escHtml(sh.scene_lighting)}</div>`);
+      if(sh.client_shoot_script) lines.push(`<div><b>📝 客户拍摄脚本：</b><pre style="margin:4px 0">${escHtml(sh.client_shoot_script)}</pre></div>`);
+      if(lines.length) parts.push(`<div class="client-unlocked-box" style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:12px;margin:10px 0;font-size:13px;line-height:1.65"><h3 style="margin:0 0 8px">🎬 已为您开放 · 实拍拍摄方案</h3>${lines.join('')}</div>`);
+    }
+    if(cp.allow_ai_prompts && (it.prompt || sl.cn_prompt_template || Object.keys(it.recreate_prompts||{}).length)){
+      const rp = it.recreate_prompts || {};
+      const pLines = [];
+      if(it.prompt) pLines.push(`<div><b>通用提示词：</b><pre style="margin:4px 0">${escHtml(it.prompt)}</pre></div>`);
+      if(sl.cn_prompt_template) pLines.push(`<div><b>中文复刻模板：</b><pre style="margin:4px 0">${escHtml(sl.cn_prompt_template)}</pre></div>`);
+      Object.entries(rp).forEach(([mk, mv])=>{
+        const txt = typeof mv === 'string' ? mv : (mv && mv.text ? mv.text : '');
+        if(txt) pLines.push(`<div><b>${escHtml(mk)}：</b><pre style="margin:4px 0">${escHtml(txt)}</pre></div>`);
+      });
+      if(pLines.length) parts.push(`<div class="client-unlocked-box" style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px;padding:12px;margin:10px 0;font-size:13px;line-height:1.65"><h3 style="margin:0 0 8px">✨ 已为您开放 · AI 生成提示词</h3>${pLines.join('')}</div>`);
+    }
+    if(parts.length) html += parts.join('');
   }
   document.getElementById('detailBox').innerHTML = html;
   document.getElementById('detail').style.display='flex';
@@ -1377,7 +1406,8 @@ function closeQueueModal(){ document.getElementById('queueModal').style.display=
 (async()=>{
   if(!(await checkAuth())) return;
   const st = await checkCreatorStatus();
-  if(st.unlocked && localStorage.getItem('linggan_view_mode') === 'creator'){
+  const forceClient = new URLSearchParams(location.search).get('view') === 'client';
+  if(!forceClient && st.unlocked && localStorage.getItem('linggan_view_mode') === 'creator'){
     setViewMode('creator');
     loadAiConfig(); loadResolverConfig(); loadRelay(); loadMcpStatus(); loadVectorConfig(); loadStorage(); loadAutostart(); loadCreatorPwdBox(); loadBackupBox();
     loadQueue();
@@ -1612,7 +1642,7 @@ async function loadAsrConfig(){
       <datalist id="asrModelList">${presets.map(m=>`<option value="${escHtml(m)}">`).join('')}</datalist>
     </div>
     <div id="asrModelChips" class="set-row" style="margin-top:2px">
-      ${presets.map(m=>`<button type="button" class="set-btn" onclick="pickAsrModel('${m.replace(/'/g,"\'")}')">${escHtml(m)}</button>`).join('')}
+      ${presets.map(m=>`<button type="button" class="set-btn" data-m="${escHtml(m)}" onclick="pickAsrModel(this.dataset.m)">${escHtml(m)}</button>`).join('')}
     </div>
     <div class="set-row" style="background:#f8fafc;padding:8px 10px;border-radius:8px;border:1px solid #e2e8f0">
       <span style="font-size:12px;font-weight:700;color:#334155">网络代理：</span>
@@ -1645,7 +1675,7 @@ function onAsrPlatformChange(){
   const dl = document.getElementById('asrModelList');
   const chips = document.getElementById('asrModelChips');
   if(dl) dl.innerHTML = presets.map(m=>`<option value="${escHtml(m)}">`).join('');
-  if(chips) chips.innerHTML = presets.map(m=>`<button type="button" class="set-btn" onclick="pickAsrModel('${m.replace(/'/g,"\'")}')">${escHtml(m)}</button>`).join('');
+  if(chips) chips.innerHTML = presets.map(m=>`<button type="button" class="set-btn" data-m="${escHtml(m)}" onclick="pickAsrModel(this.dataset.m)">${escHtml(m)}</button>`).join('');
   const tip = document.getElementById('asrPlatformTip');
   if(tip) tip.innerHTML = renderAsrTip(meta);
 }
@@ -1677,7 +1707,7 @@ async function fetchAsrModels(){
   const dl = document.getElementById('asrModelList');
   const chips = document.getElementById('asrModelChips');
   if(dl) dl.innerHTML = models.map(x=>`<option value="${escHtml(x)}">`).join('');
-  if(chips) chips.innerHTML = models.slice(0, 16).map(x=>`<button type="button" class="set-btn" onclick="pickAsrModel('${x.replace(/'/g,"\'")}')">${escHtml(x)}</button>`).join('');
+  if(chips) chips.innerHTML = models.slice(0, 16).map(x=>`<button type="button" class="set-btn" data-m="${escHtml(x)}" onclick="pickAsrModel(this.dataset.m)">${escHtml(x)}</button>`).join('');
   const inp = document.getElementById('asrModel');
   if(inp && models.length && !models.includes(inp.value)) inp.value = models[0];
   if(m){

@@ -4,6 +4,8 @@ import os
 import sys
 from pathlib import Path
 
+VERSION = "3.8.7"
+
 IS_FROZEN = bool(getattr(sys, "frozen", False))
 BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent.parent))
 if IS_FROZEN:

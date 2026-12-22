@@ -154,7 +154,7 @@ def _read_cache() -> dict[str, Any]:
 
 def _write_cache(cache_root: dict[str, Any]) -> None:
     p = _cache_path()
-    tmp = p.with_suffix(".tmp")
+    tmp = p.with_name(f"{p.name}.tmp.{os.getpid()}.{threading.get_ident()}")
     tmp.write_text(json.dumps(cache_root, ensure_ascii=False, indent=2), encoding="utf-8")
     os.replace(tmp, p)
 
@@ -403,13 +403,14 @@ def _extract_list_items(raw: Any, platform: str, category: str) -> list[dict[str
     return out
 
 
-def _fetch_one_platform(platform: str) -> dict[str, Any]:
+def _fetch_one_platform(platform: str, *, mark_auto: bool = False) -> dict[str, Any]:
     """v3.7.8 恢复：拉取单个平台每日热门并写入分桶缓存。"""
     platform = (platform or trends_cfg().get("default_platform") or "douyin").strip().lower()
     key = _resolver_cfg().get("tikhub_api_key", "")
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     today = datetime.now().strftime("%Y-%m-%d")
-    cache = _read_cache()
+    with _LOCK:
+        cache = _read_cache()
     if not isinstance(cache, dict):
         cache = {}
     buckets = cache.get("platforms")
@@ -426,10 +427,13 @@ def _fetch_one_platform(platform: str) -> dict[str, Any]:
             "note": "未配置 TikHub API Key，当前展示本库精选案例",
             "items": items,
         }
-        buckets[platform] = entry
-        cache.update(entry)
-        cache["platforms"] = buckets
-        _write_cache(cache)
+        with _LOCK:
+            cache = _read_cache()
+            buckets = dict(cache.get("platforms") or {})
+            buckets[platform] = entry
+            cache["platforms"] = buckets
+            cache["active_platform"] = platform
+            _write_cache(cache)
         return {"ok": True, **entry}
 
     ok_budget, reason = allow_tikhub("trends")
@@ -493,24 +497,30 @@ def _fetch_one_platform(platform: str) -> dict[str, Any]:
                 "note": f"已更新 {platform} 每日热门 {len(items)} 条",
                 "items": items,
             }
-            buckets[platform] = entry
-            cache.update(entry)
-            cache["platforms"] = buckets
-            _write_cache(cache)
+            with _LOCK:
+                cache = _read_cache()
+                buckets = dict(cache.get("platforms") or {})
+                buckets[platform] = entry
+                cache["platforms"] = buckets
+                cache["active_platform"] = platform
+                if mark_auto:
+                    cache["last_auto_epoch"] = time.time()
+                    cache["last_auto_day"] = datetime.now().strftime("%Y-%m-%d")
+                _write_cache(cache)
             return {"ok": True, **entry}
         last_err = f"接口返回 200 但未解析到列表数据（{ep.rsplit('/', 1)[-1]}）"
 
     old_items = (buckets.get(platform) or {}).get("items") or cache.get("items") or []
     return {"ok": False, "error": f"拉取 {platform} 热榜失败：{last_err}", "platform": platform, "items": old_items}
 
-def fetch_selected_trends(platforms: list[str] | None = None) -> dict[str, Any]:
+def fetch_selected_trends(platforms: list[str] | None = None, mark_auto: bool = False) -> dict[str, Any]:
     """v3.7.8 恢复：批量拉取多个平台热门榜单。"""
     targets = platforms or [p["id"] for p in TREND_PLATFORMS]
     results = {}
     ok_any = False
     last_items = []
     for plat in targets:
-        res = _fetch_one_platform(plat)
+        res = _fetch_one_platform(plat, mark_auto=mark_auto)
         results[plat] = {"ok": bool(res.get("ok")), "count": len(res.get("items") or []), "error": res.get("error", "")}
         if res.get("ok"):
             ok_any = True
@@ -579,6 +589,9 @@ def creator_search_trends(keyword: str, platform: str = "douyin") -> dict[str, A
                 items = _extract_list_items(r.json(), platform=platform, category=f"自定义搜索：{kw}")
             except Exception as e:
                 last_err = f"响应解析失败：{e}"
+                continue
+            if not items:
+                last_err = f"接口返回 200 但未解析到搜索结果（{ep.rsplit('/', 1)[-1]}）"
                 continue
             return {
                 "ok": True,
@@ -657,7 +670,8 @@ def start_daily_trends_scheduler() -> None:
                     if due:
                         fetch_selected_trends(cfg["platforms"], mark_auto=True)
             except Exception:
-                pass
+                import logging
+                logging.getLogger(__name__).exception("daily trends scheduler error")
             time.sleep(900)  # 每 15 分钟检查一次采集周期
 
     threading.Thread(target=_loop, daemon=True, name="linggan-daily-trends").start()

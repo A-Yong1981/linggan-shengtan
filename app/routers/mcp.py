@@ -147,6 +147,8 @@ async def mcp_http(request: Request):
     scheme = request.url.scheme
     ip = client_ip(request)
     if isinstance(body, list):
+        if not body:
+            return JSONResponse({"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid Request: empty batch"}}, status_code=400)
         res = [await run_in_threadpool(handle_one, b, headers, scheme, ip) for b in body]
         res = [r for r in res if r is not None]
         return res if res else Response(status_code=202)

@@ -16,6 +16,7 @@ if __package__ in (None, ""):
     _sys.path.insert(0, str(_Path(__file__).resolve().parent.parent))
     __package__ = "app"
 
+from contextlib import asynccontextmanager
 import json
 import os
 import time
@@ -26,7 +27,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import db, mcp_audit
-from .config import BUNDLE_DIR, ensure_dirs
+from .config import BUNDLE_DIR, VERSION, ensure_dirs
 from .deps import is_creator_only_request, is_creator_view, otp_active, token_of
 from . import auth
 from .logging_conf import configure_logging
@@ -34,7 +35,24 @@ from .routers import admin, auth_api, files_api, items, mcp as mcp_router, relay
 
 configure_logging()
 
-app = FastAPI(title="灵感圣坛", version="3.4.0")
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    ensure_dirs()
+    db.init_db()
+    from .ingest import start_background_purger
+    start_background_purger()
+    from .trends import start_daily_trends_scheduler
+    start_daily_trends_scheduler()
+    from .monitor import start_background_monitor
+    start_background_monitor()
+    import threading as _th
+    from .vector_memory import ensure_backend_consistency
+    _th.Thread(target=ensure_backend_consistency, daemon=True, name="linggan-vec-check").start()
+    yield
+
+
+app = FastAPI(title="灵感圣坛", version=VERSION, lifespan=_lifespan)
 
 # 微信客户审核与分级权限路由（必须在 app.mount("/") 静态网页之前注册，否则会被静态挂载截走）
 from .clients import router as _clients_router  # noqa: E402
@@ -51,43 +69,10 @@ async def _no_cache_web(request, call_next):
     return resp
 
 
-# 安全加固：收窄 CORS。默认仅放行本机与局域网私网段（同源访问无需 CORS）；
-# 如需允许特定外网跨域调用，可通过环境变量 LINGGAN_CORS_ORIGINS="https://a.com,https://b.com" 指定。
-_cors_raw = os.environ.get("LINGGAN_CORS_ORIGINS", "").strip()
-_cors_origins = [x.strip().rstrip("/") for x in _cors_raw.split(",") if x.strip()] if _cors_raw else []
-_cors_regex = None if "*" in _cors_origins else (
-    r"^https?://(localhost|127\.0\.0\.1|\[::1\]|10\.\d{1,3}\.\d{1,3}\.\d{1,3}"
-    r"|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(:\d+)?$"
-)
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=_cors_origins,
-    allow_origin_regex=_cors_regex,
-    allow_credentials=False,
-    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type", "X-Api-Key", "X-Creator-Token", "X-View-Mode", "X-Agent-Name"],
-)
-
-WEB_DIR = BUNDLE_DIR / "web"
-
-
-@app.on_event("startup")
-def _startup():
-    ensure_dirs()
-    db.init_db()
-    from .ingest import start_background_purger
-    start_background_purger()
-    from .trends import start_daily_trends_scheduler
-    start_daily_trends_scheduler()
-    from .monitor import start_background_monitor
-    start_background_monitor()
-    import threading as _th
-    from .vector_memory import ensure_backend_consistency
-    _th.Thread(target=ensure_backend_consistency, daemon=True, name="linggan-vec-check").start()
-
-
 @app.middleware("http")
 async def _otp_guard(request: Request, call_next):
+    if request.method.upper() == "OPTIONS":
+        return await call_next(request)
     p = request.url.path
     if p == "/mcp" and (auth.mcp_require_auth() or otp_active()):
         tok = token_of(request)
@@ -113,6 +98,28 @@ async def _otp_guard(request: Request, call_next):
     return await call_next(request)
 
 
+# 安全加固：收窄 CORS。默认仅放行本机与局域网私网段（同源访问无需 CORS）；
+# 如需允许特定外网跨域调用，可通过环境变量 LINGGAN_CORS_ORIGINS="https://a.com,https://b.com" 指定。
+# 注意：Starlette 中间件按 LIFO 顺序执行，CORSMiddleware 必须注册在 _otp_guard 之后，
+# 才能最先处理 OPTIONS 预检并为 401 响应正确附加 CORS 头。
+_cors_raw = os.environ.get("LINGGAN_CORS_ORIGINS", "").strip()
+_cors_origins = [x.strip().rstrip("/") for x in _cors_raw.split(",") if x.strip()] if _cors_raw else []
+_cors_regex = None if "*" in _cors_origins else (
+    r"^https?://(localhost|127\.0\.0\.1|\[::1\]|10\.\d{1,3}\.\d{1,3}\.\d{1,3}"
+    r"|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(:\d+)?$"
+)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_cors_origins,
+    allow_origin_regex=_cors_regex,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-Api-Key", "X-Creator-Token", "X-Client-Token", "X-View-Mode", "X-Agent-Name"],
+)
+
+WEB_DIR = BUNDLE_DIR / "web"
+
+
 # ---------- 领域路由（拆分自原 main.py，路径/方法/鉴权逻辑不变） ----------
 app.include_router(auth_api.router)
 app.include_router(relay_api.router)
@@ -121,7 +128,6 @@ app.include_router(mcp_router.router)
 app.include_router(items.router)
 app.include_router(admin.router)
 
-ensure_dirs()
 app.include_router(files_api.router)
 
 if WEB_DIR.exists():

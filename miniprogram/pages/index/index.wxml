@@ -8,7 +8,7 @@
   </view>
   <view class="grid">
     <view class="card item" wx:for="{{items}}" wx:key="id" bindtap="openDetail" data-id="{{item.id}}">
-      <image class="cover" src="{{item.cover_url || item.frame_start}}" mode="aspectFill" />
+      <image class="cover" src="{{item.preview_url || item.frame_middle_url || item.frame_start_url || item.cover_url}}" mode="aspectFill" />
       <view class="meta">
         <text class="title">{{item.title || '未命名灵感'}}</text>
         <text class="tag">{{item.l2 || item.l1 || '热门'}}</text>

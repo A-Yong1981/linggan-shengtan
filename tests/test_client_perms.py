@@ -90,7 +90,13 @@ def main():
         assert "edit_workflows" not in d and d["recreate_prompts"] == {} and "cn_prompt_template" not in sl and "prompt" not in d
         assert not any(k in sl for k in ("post_production", "agent_prompt", "keyframes", "transcript"))
         assert not any(k in d for k in ("abs_path", "original_path", "rel_path", "user_note"))
-    assert one["_client_perms"] == {"allow_ai_prompts": False, "allow_shooting": True, "allow_edit_workflows": False}
+    assert one["_client_perms"] == {
+        "allow_ai_prompts": False,
+        "allow_shooting": True,
+        "allow_ai_search": False,
+        "allow_image_search": False,
+        "allow_edit_workflows": False,
+    }
     print("4. 通过 + 实拍：有 analysis_slots.shooting，recreate_prompts 为空，edit_workflows 不存在 通过")
 
     # 5. 再开放 AI 提示词

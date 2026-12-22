@@ -36,10 +36,14 @@ async def storage_test(request: Request):
     body = await request.json() or {}
     mode = str(body.get("mode") or "local").strip().lower()
     if mode == "smb":
+        from ..settings import load_settings
+        pwd = str(body.get("smb_password") or "")
+        if pwd == "******":
+            pwd = str((load_settings().get("storage") or {}).get("smb_password") or "")
         return storage.test_smb_connection(
             str(body.get("data_dir") or body.get("smb_share") or ""),
             str(body.get("smb_username") or ""),
-            str(body.get("smb_password") or ""),
+            pwd,
         )
     if mode == "nfs":
         return storage.test_nfs_or_local(str(body.get("nfs_mount_path") or body.get("data_dir") or ""), "NFS 挂载目录")
@@ -57,13 +61,15 @@ async def storage_test(request: Request):
 
 
 @router.post("/api/storage/sync")
-def storage_sync():
-    return storage.push_dir_to_webdav()
+async def storage_sync():
+    from starlette.concurrency import run_in_threadpool
+    return await run_in_threadpool(storage.push_dir_to_webdav)
 
 
 @router.post("/api/storage/pull")
-def storage_pull():
-    return storage.pull_from_webdav()
+async def storage_pull():
+    from starlette.concurrency import run_in_threadpool
+    return await run_in_threadpool(storage.pull_from_webdav)
 
 
 @router.get("/api/ai-config")

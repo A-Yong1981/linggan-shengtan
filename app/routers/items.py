@@ -233,16 +233,18 @@ def item_delete(item_id: str):
 )
 def item_export_motion(item_id: str, request: Request):
     item = db.get_item(item_id)
-    if not item:
+    is_creator = is_creator_view(request)
+    if not item or (not is_creator and (item.get("analysis_status") or "") in db.PENDING_STATUSES):
         return JSONResponse({"ok": False, "error": "没找到这个编号", "error_code": "ITEM_NOT_FOUND"}, status_code=404)
-    include_original = creator_authed(request)
+    include_original = is_creator and creator_authed(request)
+    export_item = item if is_creator else sanitize_for_client(item, _client_perms_of(request))
     try:
-        data = build_motion_package(item, get_library_dir(), include_original=include_original)
+        data = build_motion_package(export_item, get_library_dir(), include_original=include_original)
     except FileNotFoundError:
         return JSONResponse({"ok": False, "error": "素材的媒体文件缺失，无法导出", "error_code": "FILE_NOT_FOUND"},
                             status_code=404)
     title = (item.get("title") or item_id or "motion_item").strip() or "motion_item"
-    safe_ascii = "".join(c for c in title if c.isalnum() or c in ("-", "_")) or "motion_item"
+    safe_ascii = "".join(c for c in title if c.isascii() and (c.isalnum() or c in ("-", "_"))) or "motion_item"
     filename_star = urllib.parse.quote(f"{title}.motion")
     headers = {
         "Content-Disposition": f"attachment; filename=\"{safe_ascii}.motion\"; filename*=UTF-8''{filename_star}",

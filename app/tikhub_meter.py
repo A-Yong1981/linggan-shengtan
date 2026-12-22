@@ -88,7 +88,7 @@ def record_usage(
     eng = (engine or "unknown").strip().lower()
     act = (action or "parse").strip().lower()
     if cost_usd is None:
-        cost_usd = ACTION_COST_USD.get(act, 0.001) if eng == "tikhub" else 0.0
+        cost_usd = ACTION_COST_USD.get(act, 0.001) if (eng == "tikhub" and ok) else 0.0
     now = datetime.now()
     entry = {
         "ts": now.strftime("%Y-%m-%d %H:%M:%S"),
@@ -109,26 +109,27 @@ def record_usage(
             lines.append(json.dumps(entry, ensure_ascii=False))
             if len(lines) > _MAX_RECORDS:
                 lines = lines[-_MAX_RECORDS:]
-            p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            tmp = p.with_name(f"{p.name}.tmp.{threading.get_ident()}")
+            tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            tmp.replace(p)
         except Exception:
             pass
 
 
 def _load_records() -> list[dict]:
-    p = _log_path()
-    if not p.is_file():
-        return []
+    with _LOCK:
+        p = _log_path()
+        if not p.is_file():
+            return []
+        raw_lines = p.read_text(encoding="utf-8", errors="ignore").splitlines()
     rows = []
-    try:
-        for ln in p.read_text(encoding="utf-8", errors="ignore").splitlines():
-            ln = ln.strip()
-            if ln:
-                try:
-                    rows.append(json.loads(ln))
-                except Exception:
-                    pass
-    except Exception:
-        pass
+    for ln in raw_lines:
+        ln = ln.strip()
+        if ln:
+            try:
+                rows.append(json.loads(ln))
+            except Exception:
+                pass
     return rows
 
 

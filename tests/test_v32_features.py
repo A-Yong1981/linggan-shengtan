@@ -196,7 +196,13 @@ def main():
     sim = vector_memory.similar_items(o["id"], 3)
     assert sim and sim[0]["item_id"] != o["id"]
     c = _make_client(app)
-    r = c.post("/api/image-search", files={"file": ("q.png", buf.getvalue(), "image/png")}, headers={"X-View-Mode": "client"})
+    # 开通一位测试客户的以图搜图权限以验证客户脱敏（v3.8.7 起未审核访客默认 403）
+    c_app = c.post("/api/client/apply", json={"wechat_id": "wx_img_search"}, headers={"X-View-Mode": "client"}).json()
+    c_list = c.get("/api/clients").json()["clients"]
+    c_cid = next(x["id"] for x in c_list if x["wechat_id"] == "wx_img_search")
+    c.post(f"/api/clients/{c_cid}/review", json={"status": "approved", "perms": {"allow_image_search": True}})
+    r = c.post("/api/image-search", files={"file": ("q.png", buf.getvalue(), "image/png")},
+               headers={"X-View-Mode": "client", "X-Client-Token": c_app["token"]})
     assert r.status_code == 200 and r.json()["recommendations"][0]["id"] == o["id"], r.text
     assert "prompt" not in r.json()["recommendations"][0] and "original_prompt" not in r.json()["recommendations"][0]
     assert c.get(f"/api/items/{o['id']}/similar").json()["available"] is True

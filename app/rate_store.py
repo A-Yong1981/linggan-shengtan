@@ -10,61 +10,63 @@
 不用改一行——都是调 `rate_ok()`。下面留了一个 SQLite 版本的骨架函数 `_sqlite_rate_ok`，
 展示大致形状，默认不启用。
 """
+import os
 import sqlite3
+import threading
 import time
 from pathlib import Path
 
 
 class _InMemoryRateStore:
-    """和拆分前 main.py 里的 _RATE 字典行为完全一致：{"bucket|ip": [命中时间戳, ...]}，
-    带自动过期清理，防止公网长期运行时无限增长。"""
+    """线程安全的进程内内存限流存储：{"bucket|ip": [命中时间戳, ...]}，带自动过期清理。"""
 
     def __init__(self, max_keys: int = 2000, prune_interval: float = 600.0):
         self._data: dict[str, list[float]] = {}
         self._last_prune: float = 0.0
         self._max_keys = max_keys
         self._prune_interval = prune_interval
+        self._lock = threading.Lock()
 
-    def _prune(self, now: float, window: int) -> None:
+    def _prune_unlocked(self, now: float, window: int) -> None:
         if len(self._data) > self._max_keys or (now - self._last_prune > self._prune_interval and len(self._data) > 100):
             self._last_prune = now
             stale = [k for k, v in list(self._data.items()) if not v or (now - v[-1]) >= window]
             for k in stale:
                 self._data.pop(k, None)
 
-    def get(self, key: str, window: int) -> list[float]:
+    def rate_ok(self, bucket: str, ip: str, limit: int, window: int = 3600) -> bool:
         now = time.time()
-        hits = self._data.get(key, [])
-        return [x for x in hits if now - x < window]
+        key = f"{bucket}|{ip}"
+        with self._lock:
+            self._prune_unlocked(now, window)
+            hits = [x for x in self._data.get(key, []) if now - x < window]
+            if len(hits) >= limit:
+                self._data[key] = hits
+                return False
+            hits.append(now)
+            self._data[key] = hits
+            return True
 
-    def incr(self, key: str, now: float | None = None) -> None:
-        now = now if now is not None else time.time()
-        hits = self._data.get(key, [])
-        hits.append(now)
-        self._data[key] = hits
 
-    def prune(self, window: int) -> None:
-        self._prune(time.time(), window)
-
-
-# 默认实现：维持拆分前的现状（进程内内存字典），不改变任何行为。
 _store = _InMemoryRateStore()
+_sqlite_store: "SQLiteRateStore | None" = None
+_sqlite_lock = threading.Lock()
+
+
+def _active_store():
+    global _sqlite_store
+    if os.environ.get("LINGGAN_RATE_STORE", "").strip().lower() == "sqlite":
+        with _sqlite_lock:
+            if _sqlite_store is None:
+                from .config import get_data_dir
+                _sqlite_store = SQLiteRateStore(get_data_dir() / "rate_limit.db")
+            return _sqlite_store
+    return _store
 
 
 def rate_ok(bucket: str, ip: str, limit: int, window: int = 3600) -> bool:
-    """带自动过期清理的内存限流：防止公网长期运行时 _RATE 字典无限增长。
-    和原 main.py 里的 `_rate_ok` 行为完全相同，只是实现搬到了这个模块、换了存储接口。
-    """
-    now = time.time()
-    _store.prune(window)
-    key = f"{bucket}|{ip}"
-    hits = _store.get(key, window)
-    if len(hits) >= limit:
-        # 回写裁过期后的列表，和原实现一致（避免 get() 的拷贝丢失清理效果）
-        _store._data[key] = hits
-        return False
-    _store.incr(key, now)
-    return True
+    """线程安全限流：默认进程内内存，设 LINGGAN_RATE_STORE=sqlite 时自动切换 SQLite 多进程共享。"""
+    return _active_store().rate_ok(bucket, ip, limit, window)
 
 
 # 向后兼容：main.py 原来的私有名字，拆分期间路由模块可以直接当作平替来用。

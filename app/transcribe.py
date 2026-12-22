@@ -248,15 +248,24 @@ def _openai_compat(wav: Path, c: dict) -> list[dict]:
 
 
 _FW_MODEL = None
+_FW_MODEL_NAME = ""
+_FW_LOCK = __import__("threading").Lock()
 
 
 def _faster_whisper(wav: Path, c: dict) -> list[dict]:
-    global _FW_MODEL
+    global _FW_MODEL, _FW_MODEL_NAME
     from faster_whisper import WhisperModel
-    if _FW_MODEL is None:
-        _FW_MODEL = WhisperModel(c["model"] or "small", device="cpu", compute_type="int8")
-    segs, _info = _FW_MODEL.transcribe(str(wav), language=(c["language"] if c.get("language") and c.get("language").lower() != "auto" else None), vad_filter=True)
-    return [{"start": round(s.start, 2), "end": round(s.end, 2), "text": s.text.strip()} for s in segs if s.text.strip()]
+    wanted = c["model"] or "small"
+    with _FW_LOCK:
+        if _FW_MODEL is None or _FW_MODEL_NAME != wanted:
+            _FW_MODEL = WhisperModel(wanted, device="cpu", compute_type="int8")
+            _FW_MODEL_NAME = wanted
+        segs, _info = _FW_MODEL.transcribe(
+            str(wav),
+            language=(c["language"] if c.get("language") and c.get("language").lower() != "auto" else None),
+            vad_filter=True,
+        )
+        return [{"start": round(s.start, 2), "end": round(s.end, 2), "text": s.text.strip()} for s in segs if s.text.strip()]
 
 
 
@@ -315,10 +324,14 @@ def test_asr(override: dict | None = None) -> dict:
         wav_bytes = _silent_wav_bytes(0.5)
         t0 = time.monotonic()
         try:
+            form_data = {"model": c["model"] or "whisper-1"}
+            lang = (c.get("language") or "").strip()
+            if lang and lang.lower() != "auto":
+                form_data["language"] = lang
             r = requests.post(
                 c["url"],
                 headers=headers,
-                data={"model": c["model"] or "whisper-1", "language": c["language"] or "zh"},
+                data=form_data,
                 files={"file": ("ping.wav", io.BytesIO(wav_bytes), "audio/wav")},
                 proxies=_asr_proxies(c),
                 timeout=25,

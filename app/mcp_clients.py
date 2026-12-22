@@ -41,10 +41,9 @@ PLATFORMS = [
 def lan_ips() -> list[str]:
     ips: list[str] = []
     try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.connect(("10.255.255.255", 1))   # 不发包，只为拿到出口网卡 IP
-        ips.append(s.getsockname()[0])
-        s.close()
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("10.255.255.255", 1))   # 不发包，只为拿到出口网卡 IP
+            ips.append(s.getsockname()[0])
     except Exception:
         pass
     try:

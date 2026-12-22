@@ -195,8 +195,9 @@ def main():
     lst = c.get("/api/items", headers=client_h).json()["items"]
     assert all(x["id"] != queued["id"] for x in lst), "未拆解的任务不能出现在客户展厅"
     got = next(x for x in lst if x["id"] == up["id"])
-    for k in ("prompt", "recreate_prompts", "edit_workflows", "rel_path", "original_path", "user_note", "editing_technique"):
+    for k in ("prompt", "edit_workflows", "rel_path", "original_path", "user_note", "editing_technique"):
         assert k not in got, k
+    assert not got.get("recreate_prompts"), got.get("recreate_prompts")
     assert c.get(f"/api/items/{queued['id']}", headers=client_h).status_code == 404
     rel = item["rel_path"]
     lib_rel = rel.split("library/", 1)[1]
@@ -238,7 +239,12 @@ def main():
     print("7. 推广意向单 逐条需求+素材文件名 → 对客确认单/对内执行包（按来源区分）通过")
 
     # ---------- 8. 大白话检索（无 AI 也能用，客户脱敏） ----------
-    r = c.post("/api/ai-search", json={"query": "水果店砂糖橘快剪视频怎么拍"}, headers=client_h).json()
+    # v3.8.7 起客户端 AI 搜索默认需审核开通 allow_ai_search
+    c_app = c.post("/api/client/apply", json={"wechat_id": "wx_ai_search"}, headers=client_h).json()
+    c_cid = next(x["id"] for x in c.get("/api/clients").json()["clients"] if x["wechat_id"] == "wx_ai_search")
+    c.post(f"/api/clients/{c_cid}/review", json={"status": "approved", "perms": {"allow_ai_search": True}})
+    r = c.post("/api/ai-search", json={"query": "水果店砂糖橘快剪视频怎么拍"},
+               headers={**client_h, "X-Client-Token": c_app["token"]}).json()
     assert r["ok"] and r["recommendations"] and "prompt" not in r["recommendations"][0] and "suggestion" not in r
     r2 = c.post("/api/ai-search", json={"query": "砂糖橘"}).json()
     assert r2["suggestion"] and any(x["id"] == up["id"] for x in r2["recommendations"])

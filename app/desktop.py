@@ -5,7 +5,7 @@ import os
 import sys
 from pathlib import Path
 
-from .config import DATA_DIR, IS_FROZEN, PROJECT_ROOT
+from .config import IS_FROZEN, PROJECT_ROOT, get_data_dir
 
 
 def _vbs_escape(value: str) -> str:
@@ -46,7 +46,7 @@ def minimize_console_to_taskbar(title: str = "灵感圣坛") -> bool:
 
 
 def _launch_command(host: str = "0.0.0.0", port: int = 8080, data_dir: Path | None = None) -> tuple[str, Path]:
-    target_data = data_dir or DATA_DIR
+    target_data = data_dir or get_data_dir()
     if IS_FROZEN:
         exe = Path(sys.executable).resolve()
         cmd = f'"{_vbs_escape(str(exe))}" --host {host} --port {port} --data-dir "{_vbs_escape(str(target_data))}"'
@@ -88,7 +88,7 @@ def set_autostart(enabled: bool, host: str = "0.0.0.0", port: int = 8080, data_d
             f'WshShell.CurrentDirectory = "{_vbs_escape(str(work_dir))}"\r\n'
             f'WshShell.Run "{_vbs_escape(cmd)}", 7, False\r\n'
         )
-        vbs.write_text(vbs_text, encoding="utf-8")
+        vbs.write_text(vbs_text, encoding="utf-16")
     else:
         if vbs.exists():
             vbs.unlink()

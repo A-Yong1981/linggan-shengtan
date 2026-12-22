@@ -224,9 +224,15 @@ def _call_gemini(cfg: dict[str, Any], prompt: str, images: list[Path], timeout: 
     for p in [Path(x) for x in images if x and Path(x).exists()][:3]:
         b64, mime = _image_b64_mime(p)
         parts.append({"inline_data": {"mime_type": mime, "data": b64}})
-    url = f"{base}/models/{model}:generateContent?key={key}"
+    url = f"{base}/models/{model}:generateContent"
     try:
-        r = requests.post(url, json={"contents": [{"parts": parts}]}, proxies=_build_proxies(cfg), timeout=timeout)
+        r = requests.post(
+            url,
+            json={"contents": [{"parts": parts}]},
+            headers={"x-goog-api-key": key},
+            proxies=_build_proxies(cfg),
+            timeout=timeout,
+        )
         if r.status_code != 200:
             return None, f"HTTP {r.status_code}: {r.text[:240]}"
         cands = r.json().get("candidates") or []
@@ -356,13 +362,15 @@ def update_ai_settings(payload: dict[str, Any]) -> dict[str, Any]:
         ak = str(payload.get("api_key") or "").strip()
         if ak and ak != "******":
             new_ai["api_key"] = ak
-    # 校验 provider 如果选了则需要 base_url/model（或用默认值填充）
-    prov = new_ai.get("provider", cur.get("provider", ""))
+    # 校验 provider 如果选了则需要 base_url/model（切换厂商时未显式传则重置为新厂商默认值）
+    old_prov = cur.get("provider", "")
+    prov = new_ai.get("provider", old_prov)
+    switched = bool("provider" in payload and prov and prov != old_prov)
     if prov:
         meta = _provider_meta(prov)
-        if not new_ai.get("base_url") and not cur.get("base_url"):
+        if not new_ai.get("base_url") and (switched or not cur.get("base_url")):
             new_ai["base_url"] = meta["default_base_url"]
-        if not new_ai.get("model") and not cur.get("model"):
+        if not new_ai.get("model") and (switched or not cur.get("model")):
             new_ai["model"] = meta["default_model"]
     save_settings({"ai": new_ai})
     return get_ai_status()
@@ -410,7 +418,7 @@ def fetch_ai_models(override: dict[str, Any] | None = None) -> dict[str, Any]:
             r.raise_for_status()
             fetched = [m.get("name", "") for m in (r.json().get("models") or []) if m.get("name")]
         elif proto == "gemini":
-            r = requests.get(f"{base}/models", params={"key": cfg["api_key"]}, proxies=proxies, timeout=20)
+            r = requests.get(f"{base}/models", headers={"x-goog-api-key": cfg["api_key"]}, proxies=proxies, timeout=20)
             r.raise_for_status()
             for m in (r.json().get("models") or []):
                 methods = m.get("supportedGenerationMethods") or []
@@ -441,14 +449,14 @@ def fetch_ai_models(override: dict[str, Any] | None = None) -> dict[str, Any]:
                 note = f"该厂商 /models 接口返回 {r.status_code}，已返回内置常用模型"
     except Exception as e:
         if presets:
-            return {"ok": True, "source": "preset", "models": presets, "note": f"远程拉取失败（{e}），已提供常用预设模型"}
-        return {"ok": False, "error": f"拉取可用模型失败：{e}", "models": []}
+            return {"ok": True, "remote_ok": False, "error": str(e), "source": "preset", "models": presets, "note": f"远程拉取失败（{e}），已提供常用预设模型"}
+        return {"ok": False, "remote_ok": False, "error": f"拉取可用模型失败：{e}", "models": []}
 
     merged = list(dict.fromkeys([m for m in fetched if m] + presets))
     if not merged and presets:
         merged = presets
         source = "preset"
-    return {"ok": True, "source": source, "count": len(merged), "models": merged, "note": note}
+    return {"ok": True, "remote_ok": source == "remote", "error": (note if source != "remote" else ""), "source": source, "count": len(merged), "models": merged, "note": note}
 
 
 # ---------- 提示词反推与自动拆解 ----------

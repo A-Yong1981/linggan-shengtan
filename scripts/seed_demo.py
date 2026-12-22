@@ -36,11 +36,14 @@ def main():
         with tempfile.NamedTemporaryFile(delete=False, suffix=".mp4") as tmp:
             tmp_path = Path(tmp.name)
         color = ["orange", "gold", "green"][i % 3]
-        subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", f"testsrc=size=1280x720:rate=30:duration=6",
-                        "-vf", f"hue=h=20,drawbox=x=0:y=0:w=1280:h=720:color={color}@0.3:t=fill",
-                        "-c:v", "libx264", "-pix_fmt", "yuv420p", str(tmp_path)],
-                       capture_output=True, check=True)
-        item = ingest_file(tmp_path, filename=f"fruit-{i+1}.mp4", meta={**meta, "source_kind": "real_shot"}, is_temp=True)
+        try:
+            subprocess.run(["ffmpeg", "-y", "-f", "lavfi", "-i", "testsrc=size=1280x720:rate=30:duration=6",
+                            "-vf", f"hue=h=20,drawbox=x=0:y=0:w=1280:h=720:color={color}@0.3:t=fill",
+                            "-c:v", "libx264", "-pix_fmt", "yuv420p", str(tmp_path)],
+                           capture_output=True, check=True)
+            item = ingest_file(tmp_path, filename=f"fruit-{i+1}.mp4", meta={**meta, "source_kind": "real_shot"}, is_temp=True)
+        finally:
+            tmp_path.unlink(missing_ok=True)
         print(f"已种：{item['id']} {item['title']} -> {item['rel_path']}")
     print("种子完成：3 条水果店视频素材")
 

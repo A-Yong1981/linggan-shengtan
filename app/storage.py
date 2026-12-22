@@ -1,7 +1,6 @@
 """存储与远程同步：支持本地目录、SMB 网络共享、NFS 挂载目录及 WebDAV 远程同步。"""
 from __future__ import annotations
 
-import os
 import platform
 from pathlib import Path
 from typing import Any
@@ -178,21 +177,28 @@ def pull_from_webdav(st: dict | None = None) -> dict[str, Any]:
     if not base:
         return {"ok": False, "error": "未配置 WebDAV 地址"}
     auth = _webdav_auth(st)
-    data_root = get_data_dir()
+    data_root = get_data_dir().resolve()
     files = _webdav_list_files(base, "library", auth)
     downloaded = 0
+    skipped_unsafe = 0
     for rel in files:
-        dest = data_root / rel
+        norm_rel = rel.replace("\\", "/").lstrip("/")
+        dest = (data_root / norm_rel).resolve()
+        try:
+            dest.relative_to(data_root)
+        except ValueError:
+            skipped_unsafe += 1
+            continue
         if dest.exists():
             continue
         dest.parent.mkdir(parents=True, exist_ok=True)
-        r = requests.get(f"{base}/{quote(rel, safe='/')}", auth=auth, timeout=60)
+        r = requests.get(f"{base}/{quote(norm_rel, safe='/')}", auth=auth, timeout=60)
         if r.status_code == 200:
             dest.write_bytes(r.content)
             downloaded += 1
     from . import db
     rebuilt = db.rebuild_index()
-    return {"ok": True, "downloaded": downloaded, **rebuilt}
+    return {"ok": True, "downloaded": downloaded, "skipped_unsafe": skipped_unsafe, **rebuilt}
 
 
 def get_storage_status() -> dict[str, Any]:

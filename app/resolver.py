@@ -87,13 +87,18 @@ def _is_lan_host(host: str) -> bool:
     return False
 
 
+def _host_matches(host: str, domains: tuple[str, ...]) -> bool:
+    h = (host or "").split(":")[0].strip().lower()
+    return any(h == d or h.endswith("." + d) for d in domains)
+
+
 def is_foreign_url(url: str) -> bool:
     host = (urlparse(url).netloc or "").split(":")[0].lower()
     if not host or _is_lan_host(host):
         return False
-    if any(d in host for d in DOMESTIC_HOST_HINTS):
+    if _host_matches(host, DOMESTIC_HOST_HINTS):
         return False
-    return any(f in host for f in FOREIGN_HOST_HINTS)
+    return _host_matches(host, FOREIGN_HOST_HINTS)
 
 
 def _download_proxy_for_url(url: str, force_foreign: bool = False) -> str:
@@ -387,7 +392,7 @@ def _try_tikhub(url: str) -> dict | None:
             desc = str(data.get("desc") or data.get("title") or "").strip()
             author_obj = data.get("author")
             author = author_obj.get("nickname", "") if isinstance(author_obj, dict) else str(author_obj or "")
-            if media_url or cover_url:
+            if media_url:
                 record_usage("tikhub", action="parse", platform=data.get("platform") or host, ok=True)
                 return {
                     "media_url": media_url,
@@ -424,7 +429,15 @@ def _try_tikhub(url: str) -> dict | None:
                         "resolver": "tikhub", "needs_foreign_proxy": False,
                     }
         elif "xiaohongshu" in host or "xhslink" in host:
-            m_id = re.search(r"/(?:item|explore|discovery/item)/([0-9a-fA-F]{24})", url)
+            xhs_url = url
+            if "xhslink" in host:
+                try:
+                    rr = _http_get(url, headers={"User-Agent": DEFAULT_UA}, allow_redirects=True, timeout=10)
+                    if rr is not None and rr.url:
+                        xhs_url = rr.url
+                except Exception:
+                    pass
+            m_id = re.search(r"/(?:item|explore|discovery/item)/([0-9a-fA-F]{24})", xhs_url)
             if m_id:
                 nid = m_id.group(1)
                 xr, _ = _tikhub_req("GET", "/api/v1/xiaohongshu/app_v2/get_video_note_detail", key=key,
@@ -437,11 +450,10 @@ def _try_tikhub(url: str) -> dict | None:
                         vstreams = (((note.get("video") or {}).get("media") or {}).get("stream") or {})
                         h264 = vstreams.get("h264") or []
                         murl = (h264[0].get("master_url") or "") if h264 and isinstance(h264[0], dict) else ""
-                        if not murl:
-                            imgs = note.get("images_list") or note.get("image_list") or []
-                            if imgs and isinstance(imgs[0], dict):
-                                murl = imgs[0].get("url_size_large") or imgs[0].get("url") or ""
-                        cov = ((note.get("images_list") or [{}])[0].get("url") if isinstance(note.get("images_list"), list) and note.get("images_list") else "") or ""
+                        imgs = note.get("images_list") or note.get("image_list") or []
+                        if not murl and imgs and isinstance(imgs[0], dict):
+                            murl = imgs[0].get("url_size_large") or imgs[0].get("url") or ""
+                        cov = (imgs[0].get("url") if isinstance(imgs, list) and imgs and isinstance(imgs[0], dict) else "") or ""
                         desc = str(note.get("desc") or note.get("title") or "").strip()
                         if murl or cov:
                             record_usage("tikhub", action="parse", platform="xiaohongshu", ok=True)
@@ -671,16 +683,12 @@ def _extract_first_douyin_aweme_id(obj):
 def _expand_douyin_search_url(raw_url: str, notes: list) -> str:
     import re as _re
     from urllib.parse import unquote as _unquote
-    m = _re.search(r"https?://(?:www\.)?douyin\.com/search/([^/?#]+)", raw_url or "", _re.I)
+    clean_raw = extract_clean_url(raw_url)
+    m = _re.search(r"https?://(?:www\.)?douyin\.com/search/([^/?#\s]+)", clean_raw or "", _re.I)
     if not m:
         return raw_url
     kw = _unquote(m.group(1)).strip()[:40]
     if not kw:
-        return raw_url
-    try:
-        from .trends import _resolver_cfg, _tikhub_req
-    except Exception as e:
-        notes.append(f"douyin_search_import_err: {e}")
         return raw_url
     key = _resolver_cfg().get("tikhub_api_key", "")
     if not key:
@@ -713,12 +721,11 @@ def _expand_douyin_search_url(raw_url: str, notes: list) -> str:
 
 
 def resolve_url(raw_url: str) -> dict:
-    if "douyin.com/search/" in (raw_url or ""):
-        raw_url = _expand_douyin_search_url(raw_url, [])
-
     """多平台免费优先轮转：Cobalt / 内置解析 / yt-dlp 先上，搞不定自动转 TikHub 兜底。"""
     _TRACE.notes = []
     try:
+        if "douyin.com/search/" in (raw_url or ""):
+            raw_url = _expand_douyin_search_url(raw_url, _TRACE.notes)
         res = _resolve(raw_url)
     finally:
         notes = list(getattr(_TRACE, "notes", []) or [])

@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import hmac
 import json
 import os
 import secrets
@@ -17,8 +18,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
+
+from .rate_store import rate_ok
 
 router = APIRouter()
 GUEST_PERMS = {"allow_ai_prompts": False, "allow_shooting": False, "allow_ai_search": False,
@@ -92,7 +96,8 @@ def _find_by_token(token: str) -> dict[str, Any] | None:
         return None
     with _LOCK:
         for row in _load_clients():
-            if row.get("token") == token:
+            rtok = str(row.get("token") or "")
+            if rtok and hmac.compare_digest(rtok, token):
                 return row
     return None
 
@@ -166,23 +171,37 @@ filter_item_for_client = client_view
 
 # -------------------- 客户侧接口 --------------------
 
+async def _safe_json(request: Request) -> dict[str, Any]:
+    try:
+        data = await request.json()
+    except Exception:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 @router.post("/api/client/apply")
 async def client_apply(request: Request):
-    """客户在微信浏览器/竖屏页提交微信号申请开通访问。"""
-    body = await request.json()
+    """客户在微信浏览器/竖屏页提交微信号申请开通访问（支持附带小程序 openid 绑定）。"""
+    from .deps import client_ip
+    if not rate_ok("client-apply", client_ip(request), 20, 600):
+        return JSONResponse({"ok": False, "error": "提交过于频繁，请稍后再试"}, status_code=429)
+    body = await _safe_json(request)
     wechat_id = str(body.get("wechat_id") or "").strip()[:60]
     nickname = str(body.get("nickname") or "").strip()[:40]
     phone = str(body.get("phone") or "").strip()[:30]
     note = str(body.get("note") or "").strip()[:120]
+    openid = str(body.get("openid") or "").strip()[:80]
     if not wechat_id:
         return {"ok": False, "error": "请填写您的微信号"}
 
+    req_tok = _get_client_token(request)
     with _LOCK:
         rows = _load_clients()
         existing = next((r for r in rows if (r.get("wechat_id") or "").lower() == wechat_id.lower()), None)
         if existing:
+            ex_tok = str(existing.get("token") or "")
             # 只有本来就持有该记录令牌的浏览器才能拿回令牌（防止别人填同一个微信号冒领已审核客户的权限）
-            if _get_client_token(request) != existing.get("token"):
+            if not (req_tok and ex_tok and hmac.compare_digest(req_tok, ex_tok)):
                 return {"ok": True, "status": "exists",
                         "message": "该微信号已提交过申请。如果是您本人换了手机或浏览器，请联系创作者在后台处理。"}
             if nickname:
@@ -191,6 +210,8 @@ async def client_apply(request: Request):
                 existing["phone"] = phone
             if note:
                 existing["note"] = note
+            if openid and not existing.get("openid"):
+                existing["openid"] = openid
             existing["updated_at"] = _now()
             _save_clients(rows)
             approved = existing.get("status") == "approved"
@@ -202,7 +223,7 @@ async def client_apply(request: Request):
                 "message": "已审核通过，欢迎使用" if approved else "您的申请已提交，请等待创作者审核通过",
             })
             if approved and existing.get("token"):
-                resp.set_cookie("lg_client_token", existing["token"], max_age=86400 * 90, samesite="lax")
+                resp.set_cookie("lg_client_token", existing["token"], max_age=86400 * 90, httponly=True, samesite="lax")
             return resp
 
         cid = f"cli_{int(time.time())}_{secrets.token_hex(3)}"
@@ -211,7 +232,7 @@ async def client_apply(request: Request):
             "wechat_id": wechat_id,
             "nickname": nickname or wechat_id,
             "phone": phone,
-            "openid": "",
+            "openid": openid,
             "note": note,
             "status": "pending",
             "token": f"lgc_{secrets.token_urlsafe(24)}",
@@ -229,7 +250,7 @@ async def client_apply(request: Request):
         "token": new_row["token"],
         "message": "申请已提交，请联系创作者在后台审核通过后刷新即可",
     })
-    resp.set_cookie("lg_client_token", new_row["token"], max_age=86400 * 90, samesite="lax")
+    resp.set_cookie("lg_client_token", new_row["token"], max_age=86400 * 90, httponly=True, samesite="lax")
     return resp
 
 
@@ -264,7 +285,7 @@ async def client_me(request: Request):
 async def client_wx_login(request: Request):
     """预留给微信小程序的 wx.login code2Session 接口（后期配置 WX_APPID / WX_SECRET 启用）。"""
     import requests as _req
-    body = await request.json()
+    body = await _safe_json(request)
     code = str(body.get("code") or "").strip()
     appid = os.environ.get("WX_APPID", "").strip()
     secret = os.environ.get("WX_SECRET", "").strip()
@@ -273,11 +294,13 @@ async def client_wx_login(request: Request):
     if not code:
         return {"ok": False, "error": "缺少 wx.login code"}
     try:
-        r = _req.get(
-            "https://api.weixin.qq.com/sns/jscode2session",
-            params={"appid": appid, "secret": secret, "js_code": code, "grant_type": "authorization_code"},
-            timeout=10,
-        ).json()
+        def _do_wx():
+            return _req.get(
+                "https://api.weixin.qq.com/sns/jscode2session",
+                params={"appid": appid, "secret": secret, "js_code": code, "grant_type": "authorization_code"},
+                timeout=10,
+            ).json()
+        r = await run_in_threadpool(_do_wx)
         openid = r.get("openid")
         if not openid:
             return {"ok": False, "error": f"微信登录失败：{r.get('errmsg') or r}"}
@@ -316,7 +339,7 @@ async def admin_list_clients():
 @router.post("/api/clients/{client_id}/review")
 async def admin_review_client(client_id: str, request: Request):
     """后台工作台：审核客户状态并更新分级权限。"""
-    body = await request.json()
+    body = await _safe_json(request)
     with _LOCK:
         rows = _load_clients()
         target = next((r for r in rows if r.get("id") == client_id), None)

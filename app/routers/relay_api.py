@@ -2,7 +2,7 @@
 from fastapi import APIRouter, Request
 
 from .. import auth, db
-from ..config import get_data_dir
+from ..config import VERSION, get_data_dir
 from ..deps import authed, req_relay
 from ..relay import detect_relay, save_relay_settings
 from fastapi.responses import JSONResponse
@@ -21,7 +21,7 @@ def health(request: Request):
     return {
         "ok": True,
         "service": "linggan-shengtan",
-        "version": "3.4.0",
+        "version": VERSION,
         "data_dir": str(get_data_dir()) if authed(request) else "",
         "count": db.count_items(),
         "auth_mode": auth.auth_mode(),
@@ -42,8 +42,11 @@ def relay_info(request: Request, refresh: bool = False):
 
 @router.post("/api/relay")
 async def relay_save(request: Request):
-    body = await request.json()
-    res = save_relay_settings(body or {})
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    res = save_relay_settings(body if isinstance(body, dict) else {})
     if not res.get("ok"):
         return JSONResponse(res, status_code=400)
     return req_relay(request, refresh=True)

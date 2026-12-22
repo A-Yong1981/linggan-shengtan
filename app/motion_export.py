@@ -95,23 +95,30 @@ def _safe_slug(s: str) -> str:
 
 
 def _resolve_lib_path(library_dir: Path, rel: str) -> Path | None:
-    """把素材表里存的相对路径解析到素材库实际文件，校验它仍落在库目录内。"""
-    rel = (rel or "").strip()
+    """把素材表里存的相对路径解析到素材库实际文件，校验它仍落在库目录内。
+    兼容两种相对路径：相对于 library_dir（如 images/a.jpg）或相对于 data_dir（如 library/items/202612/...）。"""
+    rel = (rel or "").strip().replace("\\", "/")
     if not rel:
         return None
     lib_root = library_dir.resolve()
-    target = (lib_root / rel).resolve()
-    try:
-        target.relative_to(lib_root)
-    except ValueError:
-        return None
-    return target if target.is_file() else None
+    candidates = [rel]
+    if rel.startswith("library/") and lib_root.name == "library":
+        candidates.insert(0, rel[len("library/"):])
+    for cand in candidates:
+        target = (lib_root / cand).resolve()
+        try:
+            target.relative_to(lib_root)
+        except ValueError:
+            continue
+        if target.is_file():
+            return target
+    return None
 
 
 def _collect_assets(item: dict, library_dir: Path, include_original: bool) -> list[tuple[str, Path]]:
     """返回 [(包内相对路径, 本地源文件路径), ...]。
 
-    - image：rel_path 是预览图；original_path 是原图，仅创作者鉴权通过时才打包。
+    - image：优先 preview_path，兼容旧格式 rel_path 为文件；original_path 是原图，仅创作者鉴权通过时才打包。
     - video：frame_start/middle/end 是三张关键帧截图；original_path 是原视频（通常库里不常驻，
       大多数情况下已经被清理，取不到就跳过，不当错误处理——与 ARCHITECTURE.md 第 3 节描述的
       "入库后素材最终只保留 3 帧图片 + 原链接，不保留完整视频"一致）。
@@ -124,7 +131,7 @@ def _collect_assets(item: dict, library_dir: Path, include_original: bool) -> li
             if src:
                 out.append((f"assets/{name}{src.suffix.lower()}", src))
     else:
-        src = _resolve_lib_path(library_dir, item.get("rel_path") or "")
+        src = _resolve_lib_path(library_dir, item.get("preview_path") or "") or _resolve_lib_path(library_dir, item.get("rel_path") or "")
         if src:
             out.append((f"assets/preview{src.suffix.lower()}", src))
     if include_original:
@@ -277,6 +284,7 @@ def build_motion_package(item: dict, library_dir: Path, include_original: bool =
         # 放进顶层 extensions 对象、键名用"反向域名:字段名"的命名空间隔离，这里照此约定 ----
         "extensions": {"linggan-shengtan.com:source": {
             "source_item_id": item_id,
+            "source_kind": item.get("source_kind") or "",
             "l1": item.get("l1") or "",
             "l2": item.get("l2") or "",
             "l3": item.get("l3") or "",
@@ -287,6 +295,9 @@ def build_motion_package(item: dict, library_dir: Path, include_original: bool =
             "media_type": item.get("media_type") or "",
             "prompt": prompt,
             "original_prompt": original_prompt,
+            "recreate_prompts": item.get("recreate_prompts") or {},
+            "edit_workflows": item.get("edit_workflows") or {},
+            "analysis_slots": item.get("analysis_slots") or {},
             "exported_from": "灵感圣坛（linggan-shengtan）",
             "export_note": "本包由灵感圣坛「导出为 .motion 模板」功能生成，是参考/提示词资料包，"
                            "不包含可直接渲染的动画工程源码（runtime.profile=reference-only/1）。",

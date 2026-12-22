@@ -41,10 +41,11 @@ PENDING_DAYS = float(os.environ.get("LINGGAN_PENDING_VIDEO_DAYS", "3") or 3)    
 _TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,64}$")
 
-EDITABLE = ("title", "theme", "prompt", "prompt_source", "l1", "l2", "l3", "keywords", "tags",
+EDITABLE = ("title", "theme", "prompt", "prompt_source", "source_url", "l1", "l2", "l3", "keywords", "tags",
             "editing_technique", "voice_tone", "subtitle_style", "sticker_style",
             "creation_mode", "ai_model", "edit_tool", "edit_workflow", "source_kind",
             "user_note", "author", "platform", "analysis_slots")
+_TEMP_LOCK = threading.Lock()
 
 
 def _now() -> str:
@@ -98,21 +99,27 @@ def save_item(item: dict) -> dict:
         d = _abs(item["rel_path"])
         if d.is_dir():
             meta = {k: v for k, v in item.items() if k in db.FIELDS}
-            with open(d / "meta.json", "w", encoding="utf-8") as f:
+            meta_p = d / "meta.json"
+            tmp_p = d / f"meta.json.tmp.{os.getpid()}.{threading.get_ident()}"
+            with open(tmp_p, "w", encoding="utf-8") as f:
                 json.dump(meta, f, ensure_ascii=False, indent=2)
+            os.replace(tmp_p, meta_p)
             try:
                 from .storage import sync_item_to_webdav
                 sync_item_to_webdav(d)
             except Exception:
                 logger.exception('save_item: 同步素材到 WebDAV 失败，本地保存不受影响')
-                pass
     saved = db.upsert_item(item)
+    try:
+        from .search import clear_cache as _clear_search_cache
+        _clear_search_cache()
+    except Exception:
+        logger.debug("save_item: 清理搜索缓存失败", exc_info=True)
     try:
         from .vector_memory import index_item
         index_item(saved)
     except Exception:
         logger.exception('save_item: 写入向量索引失败，素材已入库，之后可通过重建索引补上')
-        pass
     return saved
 
 
@@ -131,31 +138,35 @@ def _pending_dir() -> Path:
 
 
 def purge_expired_temp_videos() -> int:
-    d = get_data_dir() / ".tmp_videos"
-    if not d.is_dir():
-        return 0
-    now, n = time.time(), 0
-    for exp_file in d.glob("*.exp"):
-        try:
-            exp_ts = float(exp_file.read_text(encoding="utf-8").strip() or 0)
-        except Exception:
-            exp_ts = 0
-        if now <= exp_ts:
-            continue
-        tok = exp_file.stem
-        item_file = d / f"{tok}.item"
-        item_id = item_file.read_text(encoding="utf-8").strip() if item_file.is_file() else ""
-        for f in d.glob(f"{tok}.*"):
-            f.unlink(missing_ok=True)
-        n += 1
-        if item_id:
-            it = db.get_item(item_id)
-            if it and it.get("analysis_status") == "claimed" and it.get("analysis_mode") == "agent_full_video":
-                it["analysis_status"] = "ready"
-                it["analysis_mode"] = "three_frames"
-                it["analysis_error"] = "临时完整视频已过期删除，请按前/中/尾 3 帧拆解"
-                save_item(it)
-    return n
+    with _TEMP_LOCK:
+        d = get_data_dir() / ".tmp_videos"
+        if not d.is_dir():
+            return 0
+        now, n = time.time(), 0
+        for exp_file in list(d.glob("*.exp")):
+            try:
+                exp_ts = float(exp_file.read_text(encoding="utf-8").strip() or 0)
+            except Exception:
+                exp_ts = 0
+            if now <= exp_ts:
+                continue
+            tok = exp_file.stem
+            item_file = d / f"{tok}.item"
+            try:
+                item_id = item_file.read_text(encoding="utf-8").strip() if item_file.is_file() else ""
+            except Exception:
+                item_id = ""
+            for f in d.glob(f"{tok}.*"):
+                f.unlink(missing_ok=True)
+            n += 1
+            if item_id:
+                it = db.get_item(item_id)
+                if it and it.get("analysis_status") == "claimed" and it.get("analysis_mode") == "agent_full_video":
+                    it["analysis_status"] = "ready"
+                    it["analysis_mode"] = "three_frames"
+                    it["analysis_error"] = "临时完整视频已过期删除，请按前/中/尾 3 帧拆解"
+                    save_item(it)
+        return n
 
 
 def purge_expired_pending() -> int:
@@ -816,6 +827,11 @@ def claim_item(item_id: str, capability: str = "auto", ttl: int = TEMP_TTL) -> d
     item = db.get_item(item_id)
     if not item:
         return {"ok": False, "error": "没找到这个编号"}
+    if item.get("analysis_status") == "done":
+        mode = item.get("analysis_mode") or ("image" if item.get("media_type") != "video" else "three_frames")
+        return {"ok": True, "already_done": True, "item": item, "analysis_mode": mode,
+                "temp_video_token": "", "temp_video_path": "", "temp_video_ttl_seconds": 0,
+                "instructions": agent_instructions(item, mode)}
     if item.get("analysis_status") == "queued":
         item = prepare_item(item_id)
     if item.get("analysis_status") == "failed":
@@ -842,6 +858,8 @@ def claim_item(item_id: str, capability: str = "auto", ttl: int = TEMP_TTL) -> d
 
 
 def _apply_fields(item: dict, data: dict, actor: str = "agent") -> dict:
+    if "note" in data and "user_note" not in data and data["note"] is not None:
+        data = {**data, "user_note": data["note"]}
     for k in EDITABLE:
         if k in ("prompt", "prompt_source"):
             continue   # 交给 apply_prompt_rules：原文保留 + 来源不被覆盖
@@ -942,7 +960,7 @@ def _apply_fields(item: dict, data: dict, actor: str = "agent") -> dict:
     if slots:
         item["analysis_slots"] = slots
     apply_prompt_rules(item, data, actor=actor)
-    if "l1" in data and "source_kind" not in data and "is_hybrid" not in data:
+    if str(data.get("l1") or "").strip() and "source_kind" not in data and "is_hybrid" not in data:
         item["source_kind"] = ""   # 只改了一层分类：按一层反推来源
     return align_l1_kind(item)
 
@@ -959,6 +977,8 @@ def complete_item(item_id: str, data: dict, temp_video_token: str = "") -> dict:
     item = db.get_item(item_id)
     if not item:
         return {"ok": False, "error": "没找到这个编号"}
+    if item.get("analysis_status") == "queued" and not has_visual(item):
+        item = prepare_item(item_id)
     data = data or {}
     item = _apply_fields(item, data, actor="agent")
     if data.get("analysis_mode"):
@@ -970,15 +990,28 @@ def complete_item(item_id: str, data: dict, temp_video_token: str = "") -> dict:
         # 保持“失败”留在待处理队列，修好下载后在工作台点「重新排队」重新处理。
         why = "没有任何画面（视频 / 图片下载失败），不能完成入库：请修好下载通道后在工作台「🧩 待处理」里点「重新排队」"
         prev = str(item.get("analysis_error") or "").strip()
+        extra_err = str(data.get("analysis_error") or "").strip()
+        parts_err = [why]
+        for seg in (extra_err, prev):
+            if seg and seg not in parts_err and seg not in why:
+                parts_err.append(seg)
         item["analysis_status"] = "failed"
-        item["analysis_error"] = why + (("\n" + prev) if prev and why not in prev else "")
+        item["analysis_error"] = "\n".join(parts_err)
         if temp_video_token:
             cleanup_temp_video(temp_video_token)
+        cleanup_temp_for_item(item_id)
+        _drop_pending(item_id)
         saved = save_item(item)
         return {"ok": False, "no_media": True, "item": saved,
                 "error": why + "。不要强制完成，向用户报告失败原因（analysis_error 里的解析记录）即可。"}
     gaps = list(breakdown_gaps(item) or [])
-    if not (item.get("recreate_prompts") or {}) and not any("recreate_prompts" in g for g in gaps):
+    has_any_recreate = bool(
+        (item.get("recreate_prompts") or {})
+        or (item.get("edit_workflows") or {})
+        or str(item.get("prompt") or "").strip()
+        or str((item.get("analysis_slots") or {}).get("cn_prompt_template") or "").strip()
+    )
+    if not has_any_recreate and not any("recreate_prompts" in g for g in gaps):
         gaps.append("recreate_prompts（AI 复刻提示词：按 required_outputs 里的模型逐个写）")
     accept = str(data.get("accept_incomplete") or "").strip().lower() in ("1", "true", "yes", "是")
     slots = dict(item.get("analysis_slots") or {}) if isinstance(item.get("analysis_slots"), dict) else {}
@@ -1054,6 +1087,11 @@ def delete_item(item_id: str) -> dict:
         except ValueError:
             pass
     db.delete_item(item_id)
+    try:
+        from .search import clear_cache as _clear_search_cache
+        _clear_search_cache()
+    except Exception:
+        logger.debug("delete_item: 清理搜索缓存失败", exc_info=True)
     return {"ok": True, "deleted": item_id}
 
 
@@ -1100,9 +1138,13 @@ def ingest_url(url: str, meta: dict | None = None, keep_temp_video: bool = True)
     meta = dict(meta or {})
     item = create_drop_task(url=url, meta=meta)
     res = claim_item(item["id"], "video" if keep_temp_video else "images")
-    if res.get("ok") and not keep_temp_video and _has_full_analysis(meta):
-        done = complete_item(item["id"], meta)
+    if res.get("ok") and _has_full_analysis(meta):
+        done = complete_item(item["id"], meta, temp_video_token=res.get("temp_video_token", ""))
         res = {**res, "item": done["item"], "breakdown_missing": done.get("missing", [])}
+        if done.get("ok"):
+            res["temp_video_token"] = ""
+            res["temp_video_path"] = ""
+            res["temp_video_ttl_seconds"] = 0
     return _flatten(res)
 
 
@@ -1111,7 +1153,11 @@ def ingest_file(src_path: Path, filename: str = "", meta: dict | None = None, ke
     meta = dict(meta or {})
     item = create_drop_task(src_path=Path(src_path), filename=filename, meta=meta, is_temp=is_temp)
     res = claim_item(item["id"], "video" if keep_temp_video else "images")
-    if res.get("ok") and not keep_temp_video and _has_full_analysis(meta):
-        done = complete_item(item["id"], meta)
+    if res.get("ok") and _has_full_analysis(meta):
+        done = complete_item(item["id"], meta, temp_video_token=res.get("temp_video_token", ""))
         res = {**res, "item": done["item"], "breakdown_missing": done.get("missing", [])}
+        if done.get("ok"):
+            res["temp_video_token"] = ""
+            res["temp_video_path"] = ""
+            res["temp_video_ttl_seconds"] = 0
     return _flatten(res)

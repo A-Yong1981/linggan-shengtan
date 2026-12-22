@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "linggan-shengtan"
-version = "3.4.0"
+version = "3.8.7"
 description = "灵感圣坛：灵感素材采集/管理（FastAPI + SQLite）"
 requires-python = ">=3.12"
 

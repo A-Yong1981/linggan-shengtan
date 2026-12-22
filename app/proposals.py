@@ -8,8 +8,10 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import secrets
+import threading
 import time
 from typing import Any
 
@@ -95,8 +97,15 @@ def create(body: dict) -> dict:
         "result": result,
         "status": "new",
     }
-    (_dir() / f"{pid}.json").write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+    _write_record(pid, record)
     return record
+
+
+def _write_record(pid: str, record: dict) -> None:
+    p = _dir() / f"{pid}.json"
+    tmp = p.with_name(f"{p.name}.tmp.{os.getpid()}.{threading.get_ident()}")
+    tmp.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, p)
 
 
 def client_view(record: dict) -> dict:
@@ -190,12 +199,18 @@ def regenerate(pid: str, model: str = "", tool: str = "", per_item: dict | None 
             r["model"] = o.get("model") or model
         if o.get("tool") or tool:
             r["tool"] = o.get("tool") or tool
-    selected = db.get_items(rec.get("item_ids") or [])
+    selected = [x for x in db.get_items(rec.get("item_ids") or [])
+                if (x.get("analysis_status") or "") not in db.PENDING_STATUSES]
     rec["item_requests"] = reqs
-    rec["result"] = generate_commercial_proposal(rec.get("client") or {}, selected, reqs)
+    result = generate_commercial_proposal(rec.get("client") or {}, selected, reqs)
+    queued_trends = rec.get("queued_trends") or []
+    if queued_trends and isinstance(result, dict):
+        extra_lines = [f"• 热门参考：{t.get('title') or '热门视频'}（原片：{t.get('source_url')}）" for t in queued_trends]
+        result["client_brief"] = (result.get("client_brief") or "") + "\n\n【勾选的热门风向参考】\n" + "\n".join(extra_lines)
+    rec["result"] = result
     rec["regenerated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
     rec["updated_at"] = rec["regenerated_at"]
-    (_dir() / f"{pid}.json").write_text(json.dumps(rec, ensure_ascii=False, indent=2), encoding="utf-8")
+    _write_record(pid, rec)
     return rec
 
 
@@ -213,7 +228,7 @@ def set_status(pid: str, status: str, creator_note: str | None = None) -> dict |
     if creator_note is not None:
         rec["creator_note"] = str(creator_note)[:1000]
     rec["updated_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
-    (_dir() / f"{pid}.json").write_text(json.dumps(rec, ensure_ascii=False, indent=2), encoding="utf-8")
+    _write_record(pid, rec)
     return rec
 
 

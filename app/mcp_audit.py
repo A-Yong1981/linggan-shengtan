@@ -122,7 +122,9 @@ def record_mcp_event(
         lines.append(json.dumps(entry, ensure_ascii=False))
         if len(lines) > _MAX_ENTRIES:
             lines = lines[-_MAX_ENTRIES:]
-        p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        tmp = p.with_name(f"{p.name}.tmp.{threading.get_ident()}")
+        tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        tmp.replace(p)
 
 
 def _load_logs() -> list[dict]:
@@ -174,7 +176,17 @@ def get_mcp_status(limit: int = 50, offset: int = 0, status: str = "", q: str = 
             agents_map[k] = rec
         for k, v in _AGENTS.items():
             if "@" in k:
-                agents_map[k] = dict(v)
+                prev = agents_map.get(k)
+                if prev:
+                    merged = dict(prev)
+                    if float(v.get("last_epoch") or 0) >= float(prev.get("last_epoch") or 0):
+                        merged.update({fk: v[fk] for fk in ("last_seen", "last_epoch", "last_method", "last_tool", "last_status", "transport") if fk in v})
+                    merged["call_count"] = max(int(prev.get("call_count", 0)), int(v.get("call_count", 0)))
+                    merged["ok_count"] = max(int(prev.get("ok_count", 0)), int(v.get("ok_count", 0)))
+                    merged["error_count"] = max(int(prev.get("error_count", 0)), int(v.get("error_count", 0)))
+                    agents_map[k] = merged
+                else:
+                    agents_map[k] = dict(v)
 
     agents = sorted(agents_map.values(), key=lambda x: float(x.get("last_epoch") or 0), reverse=True)
     active_count = 0

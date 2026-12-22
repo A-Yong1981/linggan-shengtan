@@ -137,7 +137,8 @@ def extract_request_base_url(headers: Any, url_scheme: str = "http") -> tuple[st
     if not base:
         return "", False
     external = not is_local_host(raw_host) and not _IPV4_RE.match(_strip_host_port(raw_host))
-    if external:
+    has_proxy_sig = bool(norm.get("cf-ray") or norm.get("cf-connecting-ip") or norm.get("x-forwarded-host"))
+    if external and has_proxy_sig:
         global _LAST_REQUEST_PUBLIC_URL
         with _LOCK:
             _LAST_REQUEST_PUBLIC_URL = base
@@ -484,12 +485,13 @@ def _get_cached_scans(target_port: int, refresh: bool = False) -> tuple[list[dic
     ttl = float(os.environ.get("LINGGAN_RELAY_CACHE_TTL", "15") or 0)
     now = time.monotonic()
     with _LOCK:
-        if not refresh and ttl > 0 and (now - _CACHE["ts"]) < ttl:
+        if not refresh and ttl > 0 and _CACHE.get("port") == target_port and (now - _CACHE["ts"]) < ttl:
             return list(_CACHE["ddns"]), list(_CACHE["tunnel"])
     ddns = _scan_ddns_candidates(target_port)
     tunnel = _scan_opt_in_tunnels(target_port)
     with _LOCK:
         _CACHE["ts"] = now
+        _CACHE["port"] = target_port
         _CACHE["ddns"] = list(ddns)
         _CACHE["tunnel"] = list(tunnel)
     return ddns, tunnel

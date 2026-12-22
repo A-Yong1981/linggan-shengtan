@@ -9,8 +9,7 @@ RUN if [ -n "$APT_MIRROR" ]; then \
 WORKDIR /app
 COPY requirements.txt .
 RUN if [ -n "$PIP_MIRROR" ]; then export PIP_INDEX_URL="$PIP_MIRROR"; fi && \
-    pip install --no-cache-dir --prefix=/install -r requirements.txt && \
-    pip install --no-cache-dir --prefix=/install yt-dlp
+    pip install --no-cache-dir --prefix=/install -r requirements.txt
 
 ########## runtime: 只拷贝 site-packages + 代码，体积更小 ##########
 FROM python:3.12-slim

@@ -31,11 +31,17 @@ def restore_config_backup(payload: dict[str, Any]) -> dict[str, Any]:
     if fmt != BACKUP_FORMAT or not isinstance(settings, dict):
         return {"ok": False, "error": "不是有效的灵感圣坛配置备份文件"}
 
-    # 只允许合并已知配置段
+    # 只允许合并已知配置段，且校验顶层段类型与 DEFAULT_SETTINGS 一致（防畸形备份破坏配置）
     clean_settings: dict[str, Any] = {}
-    for k in DEFAULT_SETTINGS.keys():
-        if k in settings:
-            clean_settings[k] = settings[k]
+    for k, default_val in DEFAULT_SETTINGS.items():
+        if k not in settings:
+            continue
+        val = settings[k]
+        if isinstance(default_val, dict) and not isinstance(val, dict):
+            return {"ok": False, "error": f"备份文件中配置段 {k} 类型无效（应为对象）"}
+        if isinstance(default_val, list) and not isinstance(val, list):
+            return {"ok": False, "error": f"备份文件中配置段 {k} 类型无效（应为列表）"}
+        clean_settings[k] = val
 
     saved = save_settings(clean_settings)
 
@@ -51,8 +57,18 @@ def restore_config_backup(payload: dict[str, Any]) -> dict[str, Any]:
                 pass
 
     ensure_dirs()
-    db.init_db()
+    db.init_db(force=True)
     rebuilt = db.rebuild_index()
+    try:
+        from .search import clear_cache
+        clear_cache()
+    except Exception:
+        pass
+    try:
+        from .vector_memory import reindex_in_background
+        reindex_in_background(images=False)
+    except Exception:
+        pass
     return {
         "ok": True,
         "settings_path": str(get_settings_path()),

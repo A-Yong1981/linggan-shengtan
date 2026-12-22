@@ -1,4 +1,4 @@
-"""灵感圣坛 · GitHub 自动同步（v3.4 安全加固版）
+r"""灵感圣坛 · GitHub 自动同步（v3.4 安全加固版）
 
 用法：
   双击 GitHub同步.bat                       菜单
@@ -390,6 +390,8 @@ def _pythonw() -> str:
 
 
 def task_state() -> str:
+    if sys.platform != "win32":
+        return "仅 Windows 支持 schtasks"
     r = subprocess.run(["schtasks", "/Query", "/TN", TASK, "/FO", "LIST"], capture_output=True, text=True, errors="replace")
     if r.returncode != 0:
         return "未开启"
@@ -398,6 +400,9 @@ def task_state() -> str:
 
 
 def schedule_on() -> None:
+    if sys.platform != "win32":
+        print("✗ 定时自动同步仅支持 Windows（macOS/Linux 请使用 cron / launchd）")
+        return
     v = input(f"每隔多少分钟同步一次 [{DEFAULT_MINUTES}]：").strip()
     minutes = int(v) if v.isdigit() and 5 <= int(v) <= 1440 else DEFAULT_MINUTES
     tr = f'"{_pythonw()}" "{Path(__file__).resolve()}" --auto'
@@ -411,6 +416,9 @@ def schedule_on() -> None:
 
 
 def schedule_off() -> None:
+    if sys.platform != "win32":
+        print("✗ 仅 Windows 支持 schtasks")
+        return
     r = subprocess.run(["schtasks", "/Delete", "/F", "/TN", TASK], capture_output=True, text=True, errors="replace")
     print("✓ 已关闭定时自动同步" if r.returncode == 0 else "定时自动同步本来就没开")
 
