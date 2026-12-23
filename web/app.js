@@ -1024,7 +1024,7 @@ async function loadLibCatalog(){
   return libCatalog || {models:[], tools:[], defaults:{model:{}, tool:{}}};
 }
 function optionList(arr, media, cur){
-  return (arr||[]).filter(x=>!media || x.media===media).map(x=>`<option value="${escHtml(x.id)}" ${x.id===cur?'selected':''}>${escHtml(x.name)}</option>`).join('');
+  return (arr||[]).filter(x=>!media || x.media===media || x.media==='both' || (Array.isArray(x.media) && x.media.includes(media))).map(x=>`<option value="${escHtml(x.id)}" ${x.id===cur?'selected':''}>${escHtml(x.name)}</option>`).join('');
 }
 function openLightbox(src){ if(!src) return; document.getElementById('lightboxImg').src=src; document.getElementById('lightbox').style.display='flex'; }
 function closeLightbox(){ document.getElementById('lightbox').style.display='none'; }
@@ -1528,10 +1528,12 @@ const PP_LABEL = [['editing_tricks','✂️ 剪辑包装手法'],['visual_effect
   ['voice','🎙️ 配音音色'],['sfx','🔔 音效'],['bgm','🎵 背景音乐'],['narration','📝 配音叙事文案']];
 const SH_LABEL = [['shot_list','镜头清单'],['camera_setup','机位与运镜'],['talent','出镜方式'],['product_display','产品展示'],
   ['scene_lighting','场景与光线'],['performance','表演与口播节奏'],['client_shoot_script','给客户的拍摄脚本']];
-const BD_CN = {how:'做法',params:'参数',position:'位置',motion:'动效',purpose:'作用',style:'样式',speaker:'说话人',size:'景别',
-  camera:'机位/运镜',talent:'人物',duration:'时长',source:'声音来源',timbre:'音色',pace:'语速',emotion:'情绪',mix:'混音',
-  tts_suggestion:'推荐配音音色',bpm_feel:'节奏',entry:'进入',beat_sync:'卡点',ducking:'人声闪避',title_bar:'顶部标题条',
-  subtitle:'底部字幕',emphasis:'关键词强调',items:'屏幕文字',font:'字体',transcript:'逐句文案',structure:'叙事结构',
+const BD_CN = {fit_scene:'适配画面',trigger:'触发时机',ref_t:'原片参考',role:'镜头角色',phase:'叙事阶段',
+  applicable_scenes:'适配画面',usage_rule:'套用规则',
+  how:'做法',params:'参数',position:'位置',motion:'动效',purpose:'作用',style:'样式',speaker:'说话人',size:'景别',
+  camera:'机位/运镜',talent:'人物',duration:'建议时长',source:'声音来源',timbre:'音色',pace:'语速',emotion:'情绪',mix:'混音',
+  tts_suggestion:'推荐配音音色',bpm_feel:'节奏',entry:'切入时机',beat_sync:'卡点画面',ducking:'人声闪避',title_bar:'顶部标题条',
+  subtitle:'底部字幕',emphasis:'关键词强调',items:'屏幕花字/文案示例',font:'字体',transcript:'叙事段落与原片参考',structure:'叙事结构',
   copy_template:'可复用文案模板'};
 const BD_MAIN = ['trick','effect','element','sound','text','line','shot'];
 function bdEmpty(v){
@@ -1544,11 +1546,17 @@ function bdEmpty(v){
 function bdEv(ev){ return ev ? ` <span class="bd-ev ${ev.includes('推断')?'guess':'seen'}">${escHtml(ev)}</span>` : ''; }
 function bdEntry(x){
   if(x===null||typeof x!=='object') return escHtml(String(x));
-  const t = x.t || x.time || '';
+  const role = x.role || x.phase || '';
+  const fit = x.fit_scene || x.trigger || '';
+  const refT = x.ref_t || x.t || x.time || '';
   const main = BD_MAIN.map(k=>x[k]).filter(Boolean).join('；');
-  const rest = Object.entries(x).filter(([k,v])=>!['t','time','evidence',...BD_MAIN].includes(k) && !bdEmpty(v))
+  const skip = ['fit_scene','trigger','role','phase','ref_t','t','time','evidence',...BD_MAIN];
+  const rest = Object.entries(x).filter(([k,v])=>!skip.includes(k) && !bdEmpty(v))
     .map(([k,v])=>`${BD_CN[k]||k}：${typeof v==='object'?JSON.stringify(v):v}`).join('；');
-  return `${t?`<code>${escHtml(String(t))}</code> `:''}${escHtml(main)}${rest?` <span class="muted">${escHtml(rest)}</span>`:''}${bdEv(x.evidence)}`;
+  const badge = (role && fit) ? `${role} · 适配：${fit}` : (fit ? `适配：${fit}` : role);
+  const head = badge ? `<code>${escHtml(String(badge))}</code> ` : (refT ? `<code>${escHtml(String(refT))}</code> ` : '');
+  const refTag = (badge && refT) ? ` <span class="muted">（原片参考 ${escHtml(String(refT))}）</span>` : '';
+  return `${head}${escHtml(main)}${rest?` <span class="muted">${escHtml(rest)}</span>`:''}${refTag}${bdEv(x.evidence)}`;
 }
 function bdVal(v){
   if(bdEmpty(v)) return '<span class="muted">—</span>';
@@ -1570,7 +1578,7 @@ function renderBreakdown(it){
       <option value="event" ${ct==='event'?'selected':''}>${CT_LABEL.event}</option>
       <option value="staged" ${ct==='staged'?'selected':''}>${CT_LABEL.staged}</option></select>
     <button type="button" class="btn-ghost sm" onclick="saveContentType('${escHtml(it.id)}')">保存</button> <span id="ctMsg" class="muted"></span>`;
-  let h = `<div class="bd-box"><h3>🎬 实拍视频拆解报告 <small>（第一层：与用什么软件无关）</small></h3>
+  let h = `<div class="bd-box"><h3>🎬 实拍视频拆解报告 <small>（第一层：按适配画面与语境触发拆解，跨剧情/跨时长可直接复用）</small></h3>
     <p><b>内容类型：</b>${sel}${sl.content_type_reason?`<br><span class="muted">理由：${escHtml(sl.content_type_reason)}</span>`:''}</p>`;
   if(miss.length) h += `<p class="warn">⚠ 待补充：${miss.map(escHtml).join('；')}</p>`;
   if(kfs.length) h += `<div class="kf-row">${kfs.map((k,i)=>`<figure><img src="${escHtml(fileUrl(k.path))}" onclick="openLightbox(this.src)" loading="lazy"><figcaption>${escHtml(String(k.t))}s${k.kind==='scene'?' · 切镜':''}</figcaption></figure>`).join('')}</div>`;

@@ -150,25 +150,44 @@ def breakdown_gaps(item: dict) -> list[str]:
 
 
 def _fmt_entry(x) -> str:
-    """把 {t, xxx, evidence} 这类条目排成一行。"""
+    """把 {fit_scene, trigger, role, phase, xxx, ref_t, evidence} 排成一行（优先展示适配画面/触发时机，时间码仅作原片参考）。"""
     if isinstance(x, str):
         return x
     if not isinstance(x, dict):
         return str(x)
-    t = str(x.get("t") or x.get("time") or "").strip()
+    role = str(x.get("role") or x.get("phase") or "").strip()
+    fit = str(x.get("fit_scene") or x.get("trigger") or "").strip()
+    ref_t = str(x.get("ref_t") or x.get("t") or x.get("time") or "").strip()
     ev = str(x.get("evidence") or "").strip()
-    body = "；".join(f"{v}" if k in ("trick", "effect", "element", "sound", "text", "line", "shot") else f"{_FIELD_CN.get(k, k)}：{v}"
-                    for k, v in x.items() if k not in ("t", "time", "evidence") and not _empty(v))
-    return (f"{t}  " if t else "") + body + (f"（{ev}）" if ev else "")
+    skip = ("fit_scene", "trigger", "role", "phase", "ref_t", "t", "time", "evidence")
+    body = "；".join(
+        f"{v}" if k in ("trick", "effect", "element", "sound", "text", "line", "shot") else f"{_FIELD_CN.get(k, k)}：{v}"
+        for k, v in x.items() if k not in skip and not _empty(v)
+    )
+    if role and fit:
+        prefix = f"【{role} · 适配：{fit}】"
+    elif fit:
+        prefix = f"【适配：{fit}】"
+    elif role:
+        prefix = f"【{role}】"
+    else:
+        prefix = ""
+    ref_part = f"（原片参考 {ref_t}）" if ref_t and prefix else (f"{ref_t}  " if ref_t else "")
+    ev_part = f"（{ev}）" if ev else ""
+    if prefix:
+        return f"{prefix}{body}{ref_part}{ev_part}"
+    return f"{ref_part}{body}{ev_part}"
 
 
-_FIELD_CN = {"how": "做法", "params": "参数", "position": "位置", "motion": "动效", "purpose": "作用", "style": "样式",
-             "speaker": "说话人", "size": "景别", "camera": "机位/运镜", "talent": "人物", "duration": "时长",
+_FIELD_CN = {"fit_scene": "适配画面", "trigger": "触发时机", "ref_t": "原片参考", "role": "镜头角色", "phase": "叙事阶段",
+             "applicable_scenes": "适配画面", "usage_rule": "套用规则",
+             "how": "做法", "params": "参数", "position": "位置", "motion": "动效", "purpose": "作用", "style": "样式",
+             "speaker": "说话人", "size": "景别", "camera": "机位/运镜", "talent": "人物", "duration": "建议时长",
              "source": "声音来源", "timbre": "音色", "pace": "语速", "emotion": "情绪", "mix": "混音",
-             "tts_suggestion": "推荐配音音色", "bpm_feel": "节奏", "entry": "进入", "beat_sync": "卡点", "ducking": "人声闪避",
+             "tts_suggestion": "推荐配音音色", "bpm_feel": "节奏", "entry": "切入时机", "beat_sync": "卡点画面", "ducking": "人声闪避",
              "title_bar": "顶部标题条", "subtitle": "底部字幕", "emphasis": "关键词强调", "font": "字体", "structure": "叙事结构",
-             "items": "屏幕文字", "transcript": "逐句文案", "copy_template": "可复用文案模板", "camera_setup": "机位与运镜", "product_display": "产品展示",
-             "scene_lighting": "场景与光线", "performance": "表演与口播节奏", "client_shoot_script": "客户拍摄脚本"}
+             "items": "屏幕花字/文案示例", "transcript": "叙事段落与原片参考", "copy_template": "可复用文案模板", "camera_setup": "机位与运镜",
+             "product_display": "产品展示", "scene_lighting": "场景与光线", "performance": "表演与口播节奏", "client_shoot_script": "客户拍摄脚本"}
 
 
 def _block(title: str, val, indent: str = "  ") -> list[str]:
@@ -200,7 +219,7 @@ def render_breakdown(item: dict) -> list[str]:
     sl = item.get("analysis_slots") if isinstance(item.get("analysis_slots"), dict) else {}
     ct = normalize_content_type(sl.get("content_type"))
     pp = sl.get("post_production") if isinstance(sl.get("post_production"), dict) else {}
-    lines = ["", "━━━━ 第一层 · 拆解报告（与软件无关）━━━━",
+    lines = ["", "━━━━ 第一层 · 拆解报告（按适配画面拆解，跨剧情/跨时长可直接复用）━━━━",
              f"【内容类型】{CONTENT_TYPE_LABEL.get(ct, '未判定')}" + (f"：{sl['content_type_reason']}" if sl.get("content_type_reason") else "")]
     names = dict(POST_KEYS)
     order = ["editing_tricks", "visual_effects", "captions", "stickers", "voice", "sfx", "bgm"]
@@ -263,12 +282,20 @@ def reload_libraries() -> None:
     _load_dir.cache_clear()
 
 
+def _match_media(item_media, media: str) -> bool:
+    if not media:
+        return True
+    if isinstance(item_media, list):
+        return media in item_media or "both" in item_media
+    return item_media in (media, "both")
+
+
 def models(media: str = "") -> list[dict]:
-    return [m for m in _load_dir(str(PROMPT_DIR)).values() if not media or m.get("media") == media]
+    return [m for m in _load_dir(str(PROMPT_DIR)).values() if _match_media(m.get("media"), media)]
 
 
 def tools(media: str = "") -> list[dict]:
-    return [t for t in _load_dir(str(EDIT_DIR)).values() if not media or t.get("media") == media]
+    return [t for t in _load_dir(str(EDIT_DIR)).values() if _match_media(t.get("media"), media)]
 
 
 def _find(lib: dict[str, dict], key: str) -> dict | None:
@@ -328,6 +355,7 @@ def required_outputs(media_type: str, source_kind: str) -> dict:
             "post_production_keys": {k: v for k, v in POST_KEYS},
             "shooting_keys_when_staged": {k: v for k, v in SHOOT_KEYS},
             "evidence_rule": "每一条都标依据：看到 / 听到 / 推断。听不到、看不清的不要编，写“（推断）”。",
+            "scene_match_rule": "【重要】post_production（A–H）与 shooting（I）禁止按原视频绝对时间线写死，必须写明 fit_scene（适配什么画面/语义/情绪节点时触发），原片时间点仅作为可选参考 ref_t，确保换剧情、换时长也能直接复用。",
             "edit_workflows_min_chars": MIN_WORKFLOW_CHARS,
             "check": "回写时后端会检查以上各项；缺项会被退回（ok=false, missing=[…]），补齐后再回写。"
                      "确实无法补齐（如视频无声）时传 accept_incomplete=true 并在 analysis_error 说明原因。",
@@ -356,9 +384,9 @@ def tool_guide(key: str) -> dict | None:
     return {**t, "how_to_write": (
         f"为 {t['name']} 写一份 AI 操控指令（这是“第二层·执行指令”，第一层拆解报告写在 post_production / shooting 里）。"
         "开头用 agent_preamble 交代角色；content_type=event（突发不可重拍）时，目标是把客户自己的素材套上同款包装，不写重拍场景；"
-        "content_type=staged（可重拍）时先写“拍摄脚本”（逐镜头：拍什么、景别、机位运镜、人物动作与台词、时长），再写剪辑。"
-        "剪辑部分按“新建项目→导入素材→时间线分段（带时间码）→剪辑包装手法（回放/定格/慢放/局部放大）→画面特效→字幕特效（标题条/底部字幕/关键词强调）"
-        "→贴纸特效（出现时间/位置/动效）→配音（音色/语速/情绪，给出该软件里的具体音色或 TTS）→音效（逐个时间点）→BGM 卡点→调色→导出”逐步写清，"
+        "content_type=staged（可重拍）时先写“拍摄脚本”（按镜头角色与适配画面写清：拍什么、景别、机位运镜、人物动作与台词、建议时长，不写死绝对时间码），再写剪辑。"
+        "剪辑部分按“新建项目→导入素材→按新脚本叙事阶段自动切段（钩子/痛点/原理/佐证/收尾，兼容任意时长与剧情）→按适配画面自动套用剪辑包装手法（回放/定格/慢放/局部放大）→按适配画面叠画面特效→按语义节点配字幕特效（标题条/底部字幕/关键词强调）"
+        "→按适配画面配贴纸特效→配音（音色/语速/情绪，给出该软件里的具体音色或 TTS）→按触发事件加音效（而非原片死秒数）→按画面情绪配 BGM 与人声闪避→调色→导出”逐步写清，"
         f"每步写出在该软件里的具体菜单 / 组件 / API（参考 ops）。不少于 {MIN_WORKFLOW_CHARS} 字。"
         "Skills / MCP 只写可公开访问的 GitHub 或官网地址（见 skills_mcp.links），不要写本机路径。"
         if t.get("media") == "video" else
@@ -644,16 +672,17 @@ def _video_steps(item: dict, t: dict, files: list[str], spec: dict) -> list[str]
                     lines.append(f"  {_FIELD_CN.get(k, k)}：{_one_line(sh[k], 200)}")
     lines += [f"【1. 新建项目】{ops.get('project', '')}。比例 {spec['ratio']}，分辨率 {spec['res']}，30fps。",
               f"【2. 导入素材】{ops.get('import', '')}。" + (f"素材：{'、'.join(files)}。" if files else "")]
-    lines.append("【3. 时间线（参考原片节奏）】" + ops.get("cut", ""))
+    lines.append("【3. 叙事结构与画面匹配（不绑定原片死时间码，按新视频实际剧情与时长伸缩）】" + ops.get("cut", ""))
     if timeline:
         for seg in timeline:
-            lines.append(f"  {seg.get('start', '')}-{seg.get('end', '')}  {seg.get('desc', '')}")
+            phase = seg.get("phase") or seg.get("fit_scene") or f"{seg.get('start', '')}-{seg.get('end', '')}".strip("-")
+            lines.append(f"  【{phase}】{seg.get('desc', '')}")
     else:
         a, b = 0, min(3, dur * 0.2)
         c = dur * 0.75
-        lines += [f"  {_tc(a)}-{_tc(b)}  开场钩子：{fr.get('start') or '参考开头关键帧，强冲击画面 + 大字标题'}",
-                  f"  {_tc(b)}-{_tc(c)}  主体：{fr.get('middle') or '参考中段关键帧'}",
-                  f"  {_tc(c)}-{_tc(dur)}  收口：{fr.get('end') or '参考结尾关键帧，反转 / 梗 / 行动引导'}"]
+        lines += [f"  【开场钩子段】（原片参考 {_tc(a)}-{_tc(b)}）{fr.get('start') or '抛出强反差/痛点问题，用中景或强冲击画面 + 大字标题吸睛'}",
+                  f"  【核心展开/佐证段】（原片参考 {_tc(b)}-{_tc(c)}）{fr.get('middle') or '口播推进时切中近景，讲原理或举证时穿插图示/实操 B-roll'}",
+                  f"  【收尾转化段】（原片参考 {_tc(c)}-{_tc(dur)}）{fr.get('end') or '金句总结 / 反转 / 行动引导，配收尾特效定格'}"]
     if normalize_source_kind(item.get("source_kind")) == "hybrid":
         segs = _segments(item)
         lines.append("【3+. 虚实合成】先用 AI 生成下列 AI 镜头/元素（提示词见复刻包），再与实拍素材合成：" + ops.get("composite", ""))
@@ -664,13 +693,13 @@ def _video_steps(item: dict, t: dict, files: list[str], spec: dict) -> list[str]
     def pick(key, fallback):
         return _one_line(pp.get(key)) or fallback
     lines += [
-        f"【4. 剪辑包装手法】{pick('editing_tricks', item.get('editing_technique') or '快剪卡点')}。{ops.get('transition', '')}；{ops.get('speed', '')}",
-        f"【5. 画面特效】{pick('visual_effects', '按原片：推近放大 / 震屏 / 慢放等，在对应时间点添加')}",
-        f"【6. 字幕特效】{pick('captions', item.get('subtitle_style') or '大字描边字幕')}。{ops.get('captions', '')}",
-        f"【7. 贴纸特效】{pick('stickers', item.get('sticker_style') or '按原片贴纸')}。{ops.get('stickers', '')}",
-        f"【8. 配音】{pick('voice', item.get('voice_tone') or '按原片音色')}。{ops.get('tts', '')}",
-        f"【9. 音效】{pick('sfx', '按原片在对应时间点加音效')}",
-        f"【10. BGM 卡点】{pick('bgm', '')}。{ops.get('music', '')}",
+        f"【4. 剪辑包装手法】按适配画面自动触发：{pick('editing_tricks', item.get('editing_technique') or '快剪卡点')}。{ops.get('transition', '')}；{ops.get('speed', '')}",
+        f"【5. 画面特效】按适配画面自动触发：{pick('visual_effects', '在重点强调、转场或情绪高点画面添加推近/遮罩/震屏/慢放等')}",
+        f"【6. 字幕特效】按语义节点自动触发：{pick('captions', item.get('subtitle_style') or '大字描边字幕')}。{ops.get('captions', '')}",
+        f"【7. 贴纸特效】按适配画面自动触发：{pick('stickers', item.get('sticker_style') or '按适配画面加常驻铭牌或强调贴纸')}。{ops.get('stickers', '')}",
+        f"【8. 配音】按情绪与画面匹配：{pick('voice', item.get('voice_tone') or '按原片音色')}。{ops.get('tts', '')}",
+        f"【9. 音效】按画面/花字/转场事件触发：{pick('sfx', '在转场、大花字弹出、反转点自动对齐音效')}",
+        f"【10. BGM 卡点】按口播/空镜动态调整：{pick('bgm', '')}。{ops.get('music', '')}",
         f"【11. 调色】参考风格：{item.get('l3') or '写实'}。{ops.get('color', '')}",
         f"【12. 导出】{ops.get('export', '')}",
     ]

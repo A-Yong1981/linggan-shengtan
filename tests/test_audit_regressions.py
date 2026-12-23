@@ -151,3 +151,53 @@ def test_misc_p1_fixes(tmp_path, monkeypatch):
     # 4. x.com 子串不误判 netflix.com
     assert resolver.is_foreign_url("https://www.netflix.com/watch/1") is False
     assert resolver.is_foreign_url("https://x.com/user/status/1") is True
+
+
+def test_mainstream_models_available_for_both_media():
+    from app.library import catalog, models, reload_libraries, render_recreate_prompt
+
+    reload_libraries()
+    expected = {"gemini", "chatgpt", "museai", "claude", "grok", "bot"}
+    video_ids = {m["id"] for m in models("video")}
+    image_ids = {m["id"] for m in models("image")}
+    cat_ids = {m["id"] for m in catalog()["models"]}
+    assert expected.issubset(video_ids)
+    assert expected.issubset(image_ids)
+    assert expected.issubset(cat_ids)
+
+    sample = {"title": "口腔科普", "media_type": "video", "source_kind": "real_shot", "prompt": "专家坐姿科普口播"}
+    for mid in expected:
+        res = render_recreate_prompt(sample, mid)
+        assert res["model"] == mid
+        assert res["text"]
+
+
+def test_scene_matched_breakdown_rendering_and_legacy_compat():
+    from app.library import render_breakdown
+
+    item = {
+        "media_type": "video",
+        "source_kind": "real_shot",
+        "analysis_slots": {
+            "content_type": "staged",
+            "post_production": {
+                "editing_tricks": [
+                    {"fit_scene": "口播抛核心观点画面", "trick": "切中近景放大", "how": "缩放112%", "ref_t": "00:13", "evidence": "看到"},
+                    {"t": "00:05", "trick": "老数据兼容跳剪", "how": "删气口", "evidence": "看到"},
+                ],
+                "visual_effects": [
+                    {"fit_scene": "强调痛点句画面", "effect": "圆形聚光遮罩", "params": "背景压暗", "evidence": "看到"}
+                ],
+            },
+            "shooting": {
+                "shot_list": [
+                    {"role": "主口播定场镜", "fit_scene": "开场抛观点", "shot": "专家坐姿", "size": "中景", "camera": "固定机位"}
+                ]
+            },
+        },
+    }
+    text = "\n".join(render_breakdown(item))
+    assert "【适配：口播抛核心观点画面】切中近景放大" in text
+    assert "（原片参考 00:13）" in text
+    assert "00:05  老数据兼容跳剪" in text
+    assert "【主口播定场镜 · 适配：开场抛观点】" in text

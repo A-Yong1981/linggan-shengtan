@@ -1,0 +1,41 @@
+{
+  "id": "grok",
+  "name": "Grok（马斯克 xAI / Grok Bot）",
+  "media": "both",
+  "lang": "zh",
+  "max_chars": 1000,
+  "structure": [
+    "核心主体与冲击力焦点",
+    "动作与画面张力",
+    "环境与真实质感",
+    "镜头构图与光影",
+    "风格情绪与画幅",
+    "排除项"
+  ],
+  "template": "生成/创作高质感写实商业视觉（{aspect}）：{subject}，{action}，环境为{scene}。{camera}，{lighting}，{style}，{mood}，呈现锐利真实的商业质感与强传播张力。声音/表达风格：{audio}。",
+  "camera_vocab": [
+    "写实中近景",
+    "锐利细节特写",
+    "自然抓拍感",
+    "高对比商业布光",
+    "电影感浅景深"
+  ],
+  "negative": {
+    "supported": true,
+    "default": "过度塑料磨皮、僵硬摆拍、模糊畸变、杂乱水印",
+    "syntax": "末尾用“避免：……”说明排除要素"
+  },
+  "params": {
+    "aspect_ratios": [
+      "9:16",
+      "3:4",
+      "1:1",
+      "16:9"
+    ],
+    "syntax": "适配 xAI Grok / Grok Imagine / Grok Bot，支持写实生图、图生视频与强钩子/犀利风格文案脚本生成"
+  },
+  "tips": [
+    "Grok 在写实质感、强观点钩子和直接锐利的口播表达上优势突出",
+    "用于 Grok Bot 自动化工作流时，可直接附带新产品卖点与时长要求，一次性产出视觉提示词+爆款钩子文案"
+  ]
+}

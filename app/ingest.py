@@ -582,25 +582,27 @@ VIDEO_ANALYSIS_PROMPT_TEMPLATE = """你是资深商业短视频导演、剪辑�
 • staged（可重拍）：探店、摆拍、试吃美食、试用产品、试穿衣服、开箱、口播测评、剧情摆拍 → 后期包装全部照拆，另外必须拆拍摄手法并写客户拍摄脚本。
 拿不准按 staged 处理，并在 content_type_reason 写理由。
 
-【第二步：逐项拆后期包装 post_production（两类都必填，每条带时间点 mm:ss）】
-1. editing_tricks 剪辑包装手法：插入回放（如“直接上 VCR”）、定格、慢放、重复播放、局部放大、画中画、跳剪、倒放、黑场/闪白转场，各在第几秒、怎么做。
-2. visual_effects 画面特效：推近放大、震屏、模糊、马赛克、滤镜/调色、速度曲线、光效，写出幅度、时长。
-3. captions 字幕特效：title_bar（顶部标题条：位置、底色、字体、字号、颜色、描边、是否常驻）、subtitle（底部字幕：位置、字体、描边/底色、每行字数、出现方式逐字/整句/弹跳）、emphasis（关键词变色/放大/抖动）、items（屏幕上出现过的原文字，逐条带时间点）。
-4. stickers 贴纸特效：表情包、箭头、聚焦圈、“VCR”类标签、emoji、马赛克框，写出时间、位置、入场/退场动效。
-5. voice 配音音色：source（现场原声 / 后期真人解说 / AI 配音 / 无人声）、speaker（性别年龄感）、timbre（音色特征）、pace（语速）、emotion（情绪）、mix（原声、配音、BGM 的混音关系）、tts_suggestion（可用来复刻的 TTS 音色类型）。
-6. sfx 音效：逐个时间点的音效（叮、嗖、搞笑音效、倒带声、罐头笑声、静音停顿）及作用；确实没有音效就写一条“全片无明显音效”。
-7. bgm 背景音乐：风格、节奏感、进入时间、卡点位置、人声出现时是否压低。
-8. narration 配音叙事文案：transcript（逐句台词/解说，带时间点和说话人；有自动转写就以它为底稿校对，没有就按画面字幕整理）、structure（叙事结构，如 冲突→甩证据→围观反应→反转梗）、copy_template（带占位符、可换行业复用的文案/标题句式）。
+【第二步：逐项拆后期包装 post_production（两类都必填；禁止按原片绝对时间线写死，全部以 fit_scene 适配画面/触发时机为主，原片时间仅作可选 ref_t 参考）】
+核心原则：客户复刻的新视频往往剧情不同、时长也不同，如果只写“第 13 秒加转场”，换了新素材根本无法匹配！因此每一项都要写清「适配什么画面 / 什么语义或情绪节点时使用（fit_scene）」，再写做法与参数：
+1. editing_tricks 剪辑包装手法：每条写清 fit_scene（适配什么画面/叙事转折，如“抛反常识观点/情绪拉高口播画面”“解释抽象原理时”“佐证产品优势时”）、trick（手法：切中近景放大/插入回放/定格/慢放/画中画/跳剪/转场/插 B-roll）、how（具体做法）、ref_t（原片参考时间，可选）。
+2. visual_effects 画面特效：每条写清 fit_scene（适配什么画面，如“单人口播强调核心痛点句时”“全片结束语收尾时”）、effect（聚光遮罩/推近放大/震屏/模糊/滤镜/速度曲线/光效）、params（幅度、羽化/时长等参数）、ref_t（可选）。
+3. captions 字幕特效：title_bar（顶部标题条：适配全片/哪些画面、位置、底色、字体、描边、是否常驻）、subtitle（底部常规字幕：适配口播画面、字体、描边、每行字数、出现方式）、emphasis（关键词强调规则：什么语义词用什么颜色/排版/动效，如“核心数据用斜向黄字、风险痛点用右侧竖排红字”）、items（典型花字触发规则示例，每条含 fit_scene、text、style、可选 ref_t）。
+4. stickers 贴纸特效：每条写清 fit_scene（适配什么画面/常驻或转折场景）、element（专家铭牌/录屏框/黑板/箭头/聚焦圈/emoji）、position、motion（入场/退场动效）、ref_t（可选）。
+5. voice 配音音色：source（现场原声 / 后期真人解说 / AI 配音 / 无人声）、applicable_scenes（不同画面/段落的语气与语速适配，如“抛痛点时放慢加重、举比喻时亲切自然”）、speaker（性别年龄感）、timbre（音色特征）、pace（语速）、emotion（情绪）、mix（口播画面与空镜 B-roll 的混音关系）、tts_suggestion（可复刻的 TTS 音色类型）。
+6. sfx 音效：每条写清 fit_scene（适配什么画面事件，如“大花字弹入瞬间”“聚光遮罩切入时”“章节切换转场时”“反转/金句落地时”）、sound（具体音效类型）、purpose（作用）、ref_t（可选）；确实无音效写一条“全片无明显音效”。
+7. bgm 背景音乐：style（风格）、bpm_feel（节奏感）、applicable_scenes（不同画面的配乐策略：如“开场即进轻快铺底，口播画面压低至-22dB，纯 B-roll 画面略抬升”）、entry（切入时机）、beat_sync（适合卡点的画面切换类型）、ducking（人声闪避做法）。
+8. narration 配音叙事文案：structure（不绑死秒数的功能段落骨架，如 黄金钩子 → 认知反差/痛点 → 生活化比喻讲原理 → 方案对比收口）、copy_template（带占位符、可换行业与任意时长复用的完整文案模板）、transcript（按叙事阶段 phase + fit_scene 组织的原片参考台词，可选 ref_t，有自动转写时须校对专词）。
 
-【第三步：只有 staged 才拆拍摄手法 shooting】
-shot_list（逐镜头：t、shot 拍什么、size 景别、camera 机位/运镜、talent 人物动作表情台词、duration 时长）、camera_setup（手持/云台/固定/第一视角/前置自拍、焦段感）、talent（真人露脸/只露手/背影、走位）、product_display（特写、手部动作、前后对比、试穿转身）、scene_lighting（场景道具、自然光/补光、竖屏构图）、performance（表演与口播节奏、停顿、表情）、client_shoot_script（给客户的拍摄脚本，带占位符，逐条可执行）。
+【第三步：只有 staged 才拆拍摄手法 shooting（同样按镜头角色与适配画面拆解，不绑死原片时间线）】
+shot_list（按镜头角色 role + fit_scene 适配画面归类，如“主口播定场镜”“手势强调中近景”“临床/实操佐证 B-roll”“3D/图示原理画面”，写清 shot 拍什么、size 景别、camera 机位/运镜、talent 人物动作表情、duration 建议时长范围）、camera_setup（手持/云台/固定/焦段感）、talent（出镜方式/走位）、product_display（产品/服务展示手法与适配画面）、scene_lighting（场景道具与布光）、performance（表演与口播节奏控制）、client_shoot_script（按功能段落组织、带占位符、适配任意时长的客户拍摄脚本）。
 
 【依据规则】每一条都在 evidence 标“看到 / 听到 / 推断”。只能看图、听不到声音时，配音、音效、BGM 必须标“推断”，不要编造具体台词。
 
 【严禁事项】
 1. 不在模板、文案模板、拍摄脚本里写死原视频的品牌、店名、商品名、人名。
-2. 不写空泛形容词（“很好看、很高级”），要写具体做法和参数。
-3. 只输出合法的纯 JSON，不用 Markdown 代码块包裹。
+2. 不把后期包装、特效、花字、音效、拍摄手法写死在原片绝对时间码上；必须写清适配什么画面/语境触发（fit_scene），让换剧情、换时长的新视频也能直接复用。
+3. 不写空泛形容词（“很好看、很高级”），要写具体做法和参数。
+4. 只输出合法的纯 JSON，不用 Markdown 代码块包裹。
 
 【必须输出的 JSON 字段】
 {
@@ -612,23 +614,23 @@ shot_list（逐镜头：t、shot 拍什么、size 景别、camera 机位/运镜�
   "editing_technique": "剪辑手法一句话总结（细节写在 post_production.editing_tricks）",
   "voice_tone": "配音音色一句话总结", "subtitle_style": "字幕样式一句话总结", "sticker_style": "贴纸一句话总结",
   "post_production": {
-    "editing_tricks": [{"t": "00:03-00:06", "trick": "插入回放", "how": "具体做法", "evidence": "看到"}],
-    "visual_effects": [{"t": "00:04", "effect": "推近放大 1.3 倍", "params": "0.3 秒缓入", "evidence": "看到"}],
-    "captions": {"title_bar": "…", "subtitle": "…", "emphasis": "…", "items": [{"t": "00:00", "text": "屏幕原字", "style": "…"}]},
-    "stickers": [{"t": "00:05", "element": "…", "position": "…", "motion": "…", "evidence": "看到"}],
-    "voice": {"source": "…", "speaker": "…", "timbre": "…", "pace": "…", "emotion": "…", "mix": "…", "tts_suggestion": "…", "evidence": "听到"},
-    "sfx": [{"t": "00:05", "sound": "…", "purpose": "…", "evidence": "听到"}],
-    "bgm": {"style": "…", "bpm_feel": "…", "entry": "…", "beat_sync": "…", "ducking": "…", "evidence": "听到"},
-    "narration": {"transcript": [{"t": "00:01", "speaker": "…", "line": "…"}], "structure": "…", "copy_template": "带 {{占位符}} 的句式"}
+    "editing_tricks": [{"fit_scene": "口播抛核心观点/情绪递进画面", "trick": "切中近景放大", "how": "主轨缩放至112%无损切景别", "ref_t": "00:13", "evidence": "看到"}],
+    "visual_effects": [{"fit_scene": "单人口播强调痛点/悬念句画面", "effect": "圆形聚光灯遮罩", "params": "背景压暗-2.5EV，圆形蒙版羽化15-35px", "ref_t": "00:03-00:09", "evidence": "看到"}],
+    "captions": {"title_bar": "…", "subtitle": "…", "emphasis": "…", "items": [{"fit_scene": "抛核心数据/锚点结论画面", "text": "示例文案", "style": "斜向黄字黑描边弹入", "ref_t": "00:05"}]},
+    "stickers": [{"fit_scene": "全片口播画面（常驻建立信任）", "element": "专家铭牌", "position": "左上角", "motion": "常驻无晃动", "ref_t": "全片", "evidence": "看到"}],
+    "voice": {"source": "…", "applicable_scenes": "…", "speaker": "…", "timbre": "…", "pace": "…", "emotion": "…", "mix": "…", "tts_suggestion": "…", "evidence": "听到"},
+    "sfx": [{"fit_scene": "大花字弹入或遮罩切入瞬间", "sound": "清脆提示叮/转场嗖", "purpose": "强化重点记忆并刷新注意力", "ref_t": "00:05", "evidence": "听到"}],
+    "bgm": {"style": "…", "bpm_feel": "…", "applicable_scenes": "…", "entry": "…", "beat_sync": "…", "ducking": "…", "evidence": "听到"},
+    "narration": {"structure": "黄金钩子 → 认知反差/痛点 → 生活化比喻讲原理 → 对比收口", "copy_template": "带 {{占位符}} 且可按时长伸缩的句式", "transcript": [{"phase": "开场钩子", "fit_scene": "定场中景口播", "speaker": "专家", "line": "…", "ref_t": "00:00"}]}
   },
-  "shooting": {"shot_list": [{"t": "00:00-00:02", "shot": "…", "size": "…", "camera": "…", "talent": "…", "duration": "2s"}],
+  "shooting": {"shot_list": [{"role": "主口播定场镜", "fit_scene": "开场抛观点与常规讲解", "shot": "…", "size": "中景", "camera": "三脚架固定机位", "talent": "…", "duration": "按口播段落自适应"}],
                "camera_setup": "…", "talent": "…", "product_display": "…", "scene_lighting": "…", "performance": "…", "client_shoot_script": "…"},
   "hook_formula": "通用口播/标题句式公式（用占位符）",
-  "storyboard_template": "通用分镜骨架：【0-3秒 钩子】…【中段】…【结尾 反转/行动号召】…【音效与BGM】…",
+  "storyboard_template": "通用分镜骨架（不绑死时长）：【开场钩子段】…【痛点/原理展开段】…【佐证 B-roll 段】…【收尾转化段】…",
   "is_hybrid": false,
   "hybrid_spec": {"ai_intervention_mode": "…（纯实拍填 无）", "real_shot_checklist": "…", "ai_generation_task": "…", "transition_trigger": "…", "consistency_anchor": "…", "client_threshold": "…"}
 }
-event 类型的 shooting 可以省略。edit_workflows 另外按软件写执行指令：event 写“把客户素材套上同款包装”，staged 先写拍摄脚本再写剪辑；Skills / MCP 只写公开的 GitHub 或官网地址。"""
+event 类型的 shooting 可以省略。edit_workflows 另外按软件写执行指令：全部按“适配画面/语义节点自动匹配套用”编写（不要写死原片秒数，兼容任意新剧情与新时长）；event 写“把客户素材套上同款包装”，staged 先写按镜头角色组织的拍摄脚本再写剪辑；Skills / MCP 只写公开的 GitHub 或官网地址。"""
 
 
 def _context_lines(it: dict) -> list[str]:
