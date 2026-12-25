@@ -25,6 +25,7 @@ COPY --from=builder /install /usr/local
 WORKDIR /app
 COPY app ./app
 COPY web ./web
+COPY .agents ./.agents
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 RUN chmod +x /usr/local/bin/docker-entrypoint.sh && \
     addgroup --system appuser && \

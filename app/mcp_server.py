@@ -16,6 +16,7 @@ from .config import VERSION
 from .mcp_audit import record_mcp_event, remember_agent_name, resolve_agent_label
 from .mcp_tools import PROMPTS, TOOLS, WORKFLOW_TEXT, call_tool
 from .relay import build_integration_payload
+from .skills import get_skill, list_mcp_resources, read_mcp_resource
 
 SUPPORTED_PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")
 
@@ -75,7 +76,7 @@ def handle(
         )
         return {"jsonrpc": "2.0", "id": rid, "result": {
             "protocolVersion": negotiate_protocol(params.get("protocolVersion")),
-            "capabilities": {"tools": {}, "prompts": {}},
+            "capabilities": {"tools": {}, "prompts": {}, "resources": {}},
             "serverInfo": {
                 **SERVER_INFO,
                 "relay": {
@@ -105,6 +106,14 @@ def handle(
             status="ok", duration_ms=int((time.monotonic() - t0) * 1000),
         )
         return {"jsonrpc": "2.0", "id": rid, "result": {"tools": TOOLS}}
+    if method == "resources/list":
+        return {"jsonrpc": "2.0", "id": rid, "result": {"resources": list_mcp_resources()}}
+    if method == "resources/read":
+        uri = str(params.get("uri") or "").strip()
+        res = read_mcp_resource(uri)
+        if res is None:
+            return {"jsonrpc": "2.0", "id": rid, "error": {"code": -32602, "message": f"未知资源：{uri}"}}
+        return {"jsonrpc": "2.0", "id": rid, "result": {"contents": [res]}}
     if method == "prompts/list":
         return {"jsonrpc": "2.0", "id": rid, "result": {"prompts": PROMPTS}}
     if method == "prompts/get":
@@ -122,6 +131,13 @@ def handle(
         elif pname == "image_skeleton_prompt":
             from .ingest import build_image_analysis_prompt
             text = build_image_analysis_prompt(context_text=str(pargs.get("context_text") or ""))
+        elif pname == "weixin_sph_download_skill":
+            sk = get_skill("weixin-sph-download")
+            if sk:
+                script_text = (sk.get("scripts") or {}).get("download_weixin_sph.mjs", "")
+                text = sk["skill_md"] + (f"\n\n## 配套脚本 `download_weixin_sph.mjs`\n\n```js\n{script_text}\n```\n" if script_text else "")
+            else:
+                text = "未找到 weixin-sph-download 技能文件。"
         else:
             url = (pargs.get("url") or "").strip()
             text = WORKFLOW_TEXT if pname != "process_to_lingganshengtan" else (

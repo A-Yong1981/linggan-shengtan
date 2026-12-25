@@ -13,6 +13,7 @@ from .ingest import (claim_item, cleanup_temp_video, complete_item, ingest_file,
                      rate_prompt, update_item_fields)
 from .library import build_pack, catalog, model_guide, tool_guide
 from .relay import build_integration_payload, enrich_item_urls
+from .skills import extract_weixin_sph_url, get_skill, is_weixin_sph_url, list_skills
 
 DROP_TASK_TRIGGER = "把我丢个灵感的任务完成"
 # 激活词：用户消息里出现“灵感圣坛”并要求提取/处理/分析/入库，或提到“丢个灵感/丢了灵感”的任务
@@ -36,6 +37,8 @@ WORKFLOW_TEXT = (
     "你已经看过这个文件，可以把拆解结果（source_kind、prompt、l2、l3 等）在同一次调用里一起传，一步入库完成。\n"
     "场景 C｜用户说「灵感圣坛丢了灵感帮我处理」或「把我丢个灵感的任务完成」：不带参数调用 lingganshengtan（或 list_pending_inspirations）"
     "拿到网页端投递的待处理列表，逐条 claim_inspiration → 拆解 → complete_inspiration。\n"
+    "场景 D｜遇到微信视频号链接（https://weixin.qq.com/sph/...）：服务端无法直接抓取，请先调用 get_skill(name='weixin-sph-download') "
+    "或读取 MCP 资源 skill://weixin-sph-download/SKILL.md，按技能脚本在本地下载原始 MP4 后，再通过 file_path / content_base64 / POST /api/items 上传入库并拆解。\n"
     "拆解时：能看完整视频优先完整解读，否则按 3 帧联合分析；按 instructions / required_outputs 产出；"
     "需要时调用 get_prompt_guide / get_edit_tool_guide 获取各模型提示词规则、剪辑软件 AI 操控模板和标记“好用”的参考案例；"
     "回写 complete_inspiration（带 temp_video_token，临时视频立即销毁）。\n"
@@ -88,6 +91,9 @@ TOOLS = [
                     "「灵感圣坛丢了灵感帮我处理」「把我丢个灵感的任务完成」）时调用。带 url / file_path / content_base64：把用户给的链接或上传的图片视频入库并返回 3 帧"
                     "（能看视频时返回临时完整视频）与拆解要求；已拆解好的字段可一并传入一步完成。不带任何素材参数：返回网页端“丢个灵感”待处理队列与处理流程。",
      "inputSchema": {"type": "object", "properties": {**_UPLOAD_PROPS, **_ANALYSIS_PROPS}}},
+    {"name": "get_skill",
+     "description": "获取灵感圣坛内置的客户端执行技能（含完整 SKILL.md 与配套脚本，如 weixin-sph-download 微信视频号免扫码下载技能）。不传 name 时列出全部可用技能。",
+     "inputSchema": {"type": "object", "properties": {"name": {"type": "string", "description": "技能名称，如 weixin-sph-download；留空返回全部技能清单"}}}},
     {"name": "get_relay_info", "description": "返回外网中转域名、远程 MCP 地址、REST API 基地址与智能体对接配置。",
      "inputSchema": {"type": "object", "properties": {"refresh": {"type": "boolean"}}}},
     {"name": "list_pending_inspirations",
@@ -143,6 +149,7 @@ PROMPTS = [
         {"name": "context_text", "description": "原帖参考标题/文案（可选）", "required": False}]},
     {"name": "image_skeleton_prompt", "description": "灵感圣坛：获取商业图片（电商主图/小红书种草图/海报/精修图）的“剥离原商品，跨行业复刻”视觉总监拆解提示词模板", "arguments": [
         {"name": "context_text", "description": "原帖参考标题/文案（可选）", "required": False}]},
+    {"name": "weixin_sph_download_skill", "description": "灵感圣坛：获取微信视频号（weixin.qq.com/sph/...）免扫码下载技能（SKILL.md + Node 22 一键脚本）", "arguments": []},
 ]
 
 
@@ -218,6 +225,14 @@ def _examples(kind: str, target: str, args: dict) -> list:
 
 def call_tool(name: str, args: dict, request_headers: dict | None = None, request_scheme: str = "http") -> dict:
     args = dict(args or {})
+    if name == "get_skill":
+        sname = str(args.get("name") or "").strip()
+        if not sname:
+            return _text({"ok": True, "skills": list_skills()})
+        sk = get_skill(sname)
+        if not sk:
+            return _text({"ok": False, "error": f"未找到技能：{sname}", "available": [s["name"] for s in list_skills()]})
+        return _text({"ok": True, "skill": sk})
     if name == "get_relay_info":
         return _text(_relay_context(request_headers, request_scheme, refresh=bool(args.get("refresh"))))
 
@@ -244,7 +259,17 @@ def call_tool(name: str, args: dict, request_headers: dict | None = None, reques
         return _text({"ok": True, "count": len(rows), "workflow": WORKFLOW_TEXT,
                       "items": [_brief(i, base_url, public_url) for i in rows], **service_urls})
     if name == "claim_inspiration":
-        return _text({**claim_payload(claim_item(str(args.get("id") or ""), args.get("analysis_capability") or "video")), **service_urls})
+        res = claim_item(str(args.get("id") or ""), args.get("analysis_capability") or "video")
+        payload = {**claim_payload(res), **service_urls}
+        it = res.get("item") or {}
+        if not res.get("ok") and is_weixin_sph_url(it.get("source_url") or ""):
+            sk = get_skill("weixin-sph-download")
+            payload["skill_required"] = "weixin-sph-download"
+            payload["source_url"] = extract_weixin_sph_url(it.get("source_url") or "")
+            payload["hint"] = "微信视频号链接需在智能体本机运行 weixin-sph-download 技能下载 MP4 后再上传/拆解。"
+            if sk:
+                payload["skill"] = sk
+        return _text(payload)
     if name in ("complete_inspiration", "update_inspiration"):
         iid = str(args.get("id") or "")
         item = db.get_item(iid)
@@ -301,6 +326,18 @@ def call_tool(name: str, args: dict, request_headers: dict | None = None, reques
         meta["_from_agent"] = True
         want_temp = bool(args.get("keep_temp_video")) or str(args.get("analysis_capability") or "video").lower() != "images"
         if args.get("url"):
+            if is_weixin_sph_url(str(args["url"])):
+                sk = get_skill("weixin-sph-download")
+                return _text({
+                    "ok": False,
+                    "error": "服务端不支持直接抓取微信视频号链接，请先在智能体本机加载并执行 weixin-sph-download 技能下载原始 MP4，再用 file_path / content_base64 或 POST /api/items 上传入库。",
+                    "skill_required": "weixin-sph-download",
+                    "source_url": extract_weixin_sph_url(str(args["url"])),
+                    "skill_resource_uri": "skill://weixin-sph-download/SKILL.md",
+                    "script_resource_uri": "skill://weixin-sph-download/scripts/download_weixin_sph.mjs",
+                    "skill": sk,
+                    **service_urls,
+                })
             item = ingest_url(args["url"], meta=meta, keep_temp_video=want_temp)
         elif args.get("file_path"):
             p = Path(args["file_path"]).expanduser()

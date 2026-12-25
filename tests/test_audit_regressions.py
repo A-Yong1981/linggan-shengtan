@@ -201,3 +201,53 @@ def test_scene_matched_breakdown_rendering_and_legacy_compat():
     assert "（原片参考 00:13）" in text
     assert "00:05  老数据兼容跳剪" in text
     assert "【主口播定场镜 · 适配：开场抛观点】" in text
+
+
+def test_builtin_weixin_sph_skill_exposed_via_mcp():
+    import json
+    from app.mcp_server import handle
+    from app.skills import get_skill, list_skills
+
+    skills = list_skills()
+    assert any(s["name"] == "weixin-sph-download" for s in skills)
+    sk = get_skill("weixin-sph-download")
+    assert sk is not None
+    assert "get_parse_result" in sk["skill_md"]
+    assert "download_weixin_sph.mjs" in sk["scripts"]
+
+    # 1) initialize 暴露 resources 能力
+    init_resp = handle({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+    assert "resources" in init_resp["result"]["capabilities"]
+    assert "weixin-sph-download" in init_resp["result"]["instructions"]
+
+    # 2) resources/list & resources/read
+    rlist = handle({"jsonrpc": "2.0", "id": 2, "method": "resources/list", "params": {}})
+    uris = [r["uri"] for r in rlist["result"]["resources"]]
+    assert "skill://weixin-sph-download/SKILL.md" in uris
+    assert "skill://weixin-sph-download/scripts/download_weixin_sph.mjs" in uris
+
+    rread = handle({"jsonrpc": "2.0", "id": 3, "method": "resources/read",
+                    "params": {"uri": "skill://weixin-sph-download/scripts/download_weixin_sph.mjs"}})
+    assert "get_feed_info" in rread["result"]["contents"][0]["text"]
+
+    # 3) get_skill 工具
+    tcall = handle({"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+                    "params": {"name": "get_skill", "arguments": {"name": "weixin-sph-download"}}})
+    tdata = json.loads(tcall["result"]["content"][0]["text"])
+    assert tdata["ok"] is True
+    assert "download_weixin_sph.mjs" in tdata["skill"]["scripts"]
+
+    # 4) 传入视频号链接时自动拦截并下发技能
+    icall = handle({"jsonrpc": "2.0", "id": 5, "method": "tools/call",
+                    "params": {"name": "lingganshengtan", "arguments": {"url": "https://weixin.qq.com/sph/A6XIVaOdyB"}}})
+    idata = json.loads(icall["result"]["content"][0]["text"])
+    assert idata["ok"] is False
+    assert idata["skill_required"] == "weixin-sph-download"
+    assert idata["source_url"] == "https://weixin.qq.com/sph/A6XIVaOdyB"
+    assert "download_weixin_sph.mjs" in idata["skill"]["scripts"]
+
+    # 5) prompts/get
+    pcall = handle({"jsonrpc": "2.0", "id": 6, "method": "prompts/get",
+                    "params": {"name": "weixin_sph_download_skill"}})
+    assert "get_parse_result" in pcall["result"]["messages"][0]["content"]["text"]
+
